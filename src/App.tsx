@@ -1,0 +1,1824 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  Download,
+  ExternalLink,
+  FileArchive,
+  Film,
+  FolderOpen,
+  Headphones,
+  Languages,
+  Link2,
+  ListMusic,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  SkipBack,
+  SkipForward,
+  Sliders,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  RonaMediaImportZipResult,
+  RonaMediaPlaybackState,
+  RonaMediaPlaylist,
+  RonaMediaPlaylistItemRef,
+  RonaMediaSettings,
+  RonaMediaSubtitleEngineStatus,
+  RonaMediaTrackEntry,
+  RonaMediaVaultItem,
+  RonaSubtitleTranslationEngine,
+} from './rona-sdk';
+
+type ModuleTab = 'library' | 'playlists' | 'settings';
+type MediaFilter = 'all' | 'video' | 'audio' | 'kosrt';
+
+const ZIP_CHARSETS = [
+  { value: 'auto', label: '인코딩 자동 (UTF-8 / CP949 / Shift-JIS)' },
+  { value: 'EUC-KR', label: 'CP949 / EUC-KR (한국어 파일명)' },
+  { value: 'MS932', label: 'Shift-JIS / MS932 (일본어 파일명)' },
+  { value: 'GBK', label: 'GBK (중국어 간체)' },
+  { value: 'Big5', label: 'Big5 (중국어 번체)' },
+  { value: 'UTF-8', label: 'UTF-8 고정' },
+];
+
+const DEFAULT_SETTINGS: RonaMediaSettings = {
+  koSubtitleEnabled: false,
+  sourceLanguage: 'auto',
+  lookAheadSec: 12,
+  translationEngine: 'translategemma',
+  translationContextSize: 768,
+  translateGemmaModelPath: '',
+  uncensoredGgufModelPath: '',
+  remoteApiBaseUrl: '',
+  remoteApiKey: '',
+  remoteApiModel: '',
+  doubleTapSeekSec: 10,
+  longPressSpeed: 2.0,
+  seekSensitivity: 1.0,
+  verticalSensitivity: 1.0,
+  subtitleFontSizeSp: 18,
+  subtitleBottomMarginDp: 48,
+  backgroundPlayForAudio: true,
+  backgroundPlayForVideo: false,
+  autoRestoreMainLlmOnExit: false,
+};
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let val = bytes;
+  let idx = 0;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  return `${val.toFixed(idx >= 2 ? 1 : 0)} ${units[idx]}`;
+}
+
+function formatDuration(sec?: number): string {
+  if (!sec || sec <= 0) return '00:00';
+  const total = Math.floor(sec);
+  const s = total % 60;
+  const m = Math.floor(total / 60) % 60;
+  const h = Math.floor(total / 3600);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function formatMsClock(ms?: number): string {
+  if (!ms || ms <= 0) return '00:00';
+  return formatDuration(ms / 1000);
+}
+
+export const App: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<ModuleTab>('library');
+  const [platform, setPlatform] = useState<'android' | 'web'>('android');
+
+  // Vault State
+  const [items, setItems] = useState<RonaMediaVaultItem[]>([]);
+  const [vaultPath, setVaultPath] = useState('rona_vault/media');
+  const [legacyVaultPath, setLegacyVaultPath] = useState<string | undefined>(undefined);
+  const [zipCharset, setZipCharset] = useState('auto');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
+  const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
+
+  // Playlists & Settings & Subtitle Engine State
+  const [playlists, setPlaylists] = useState<RonaMediaPlaylist[]>([]);
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>('');
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [settings, setSettings] = useState<RonaMediaSettings>(DEFAULT_SETTINGS);
+  const [subStatus, setSubStatus] = useState<RonaMediaSubtitleEngineStatus | null>(null);
+  const [playbackState, setPlaybackState] = useState<RonaMediaPlaybackState>({
+    active: false,
+    backgroundServiceRunning: false,
+  });
+
+  // Async & Dialog State
+  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ tone: 'info' | 'error' | 'success'; text: string } | null>(null);
+  const [asrProgress, setAsrProgress] = useState<{
+    phase: string;
+    percent: number;
+    downloadedMB?: number;
+    totalMB?: number;
+  } | null>(null);
+  const asrAbortRef = useRef<AbortController | null>(null);
+
+  // Native <dialog> Modals (Modern Web Guidance compliant)
+  const [pendingZipCleanup, setPendingZipCleanup] = useState<RonaMediaImportZipResult | null>(null);
+  const zipCleanupDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  const [playlistPickerTarget, setPlaylistPickerTarget] = useState<{
+    item: RonaMediaVaultItem;
+    track: RonaMediaTrackEntry;
+  } | null>(null);
+  const playlistPickerDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  const [streamInfoModal, setStreamInfoModal] = useState<{
+    title: string;
+    url: string;
+    webViewUrl: string;
+    mimeType: string;
+    sizeBytes: number;
+  } | null>(null);
+  const streamInfoDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  const toast = useCallback(
+    (msg: string, tone: 'info' | 'success' | 'warning' | 'error' = 'info') => {
+      setBanner({
+        tone: tone === 'error' ? 'error' : tone === 'success' ? 'success' : 'info',
+        text: msg,
+      });
+      void window.rona?.ui?.toast?.(msg, { tone }).catch(() => undefined);
+    },
+    []
+  );
+
+  const reloadAll = useCallback(async () => {
+    if (!window.rona?.media) return;
+    try {
+      const [info, vaultRes, plRes, cfgRes, stRes, pbRes] = await Promise.all([
+        window.rona.info.get().catch(() => null),
+        window.rona.media.listVault(),
+        window.rona.media.getPlaylists(),
+        window.rona.media.getSettings(),
+        window.rona.media.getSubtitleStatus(),
+        window.rona.media.getPlaybackState(),
+      ]);
+      if (info?.platform) setPlatform(info.platform);
+      setItems(vaultRes.items || []);
+      if (vaultRes.vaultPath) setVaultPath(vaultRes.vaultPath);
+      setLegacyVaultPath(vaultRes.legacyVaultPath);
+      setPlaylists(plRes || []);
+      if (plRes?.length && !selectedPlaylistId) {
+        setSelectedPlaylistId(plRes[0].id);
+      }
+      setSettings({ ...DEFAULT_SETTINGS, ...(cfgRes || {}) });
+      setSubStatus(stRes);
+      setPlaybackState(pbRes);
+    } catch (err) {
+      setBanner({
+        tone: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }, [selectedPlaylistId]);
+
+  useEffect(() => {
+    void reloadAll();
+    const unsubTheme = window.rona?.ui?.onThemeChange?.(() => undefined);
+    return () => {
+      unsubTheme?.();
+    };
+  }, [reloadAll]);
+
+  // Poll background playback mini-bar every 2.5s
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void window.rona?.media
+        ?.getPlaybackState()
+        .then((st) => setPlaybackState(st))
+        .catch(() => undefined);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Native <dialog> open/close sync
+  useEffect(() => {
+    const d = zipCleanupDialogRef.current;
+    if (!d) return;
+    if (pendingZipCleanup) {
+      if (!d.open) d.showModal();
+    } else if (d.open) {
+      d.close();
+    }
+  }, [pendingZipCleanup]);
+
+  useEffect(() => {
+    const d = playlistPickerDialogRef.current;
+    if (!d) return;
+    if (playlistPickerTarget) {
+      if (!d.open) d.showModal();
+    } else if (d.open) {
+      d.close();
+    }
+  }, [playlistPickerTarget]);
+
+  useEffect(() => {
+    const d = streamInfoDialogRef.current;
+    if (!d) return;
+    if (streamInfoModal) {
+      if (!d.open) d.showModal();
+    } else if (d.open) {
+      d.close();
+    }
+  }, [streamInfoModal]);
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((it) => {
+      if (mediaFilter === 'video' && it.mediaKind !== 'video') return false;
+      if (mediaFilter === 'audio' && it.mediaKind !== 'audio') return false;
+      if (mediaFilter === 'kosrt' && !it.hasKoSrt) return false;
+      if (!q) return true;
+      if (it.title.toLowerCase().includes(q)) return true;
+      return it.tracks?.some((t) => t.fileName.toLowerCase().includes(q));
+    });
+  }, [items, mediaFilter, searchQuery]);
+
+  const activePlaylist = useMemo(
+    () => playlists.find((p) => p.id === selectedPlaylistId) || playlists[0] || null,
+    [playlists, selectedPlaylistId]
+  );
+
+  // ==================== Vault Actions ====================
+
+  const handleImportZip = async () => {
+    setBusyLabel('ZIP 압축 해제 및 CP949/Shift-JIS 파일명 복구 중…');
+    setBanner(null);
+    try {
+      const res = await window.rona.media.importZip({ charset: zipCharset });
+      if (!res) return;
+      const vaultRes = await window.rona.media.listVault();
+      setItems(vaultRes.items || []);
+      if (res.recommendDeleteSourceZip) {
+        setPendingZipCleanup(res);
+      } else {
+        toast(`"${res.item.title}" (${res.extractedCount}개 파일) 가져오기 완료`, 'success');
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const handlePickFiles = async () => {
+    setBusyLabel('미디어 파일을 비공개 보관함으로 복사 중…');
+    setBanner(null);
+    try {
+      const res = await window.rona.media.pickFiles({ multiple: true });
+      if (!res) return;
+      const vaultRes = await window.rona.media.listVault();
+      setItems(vaultRes.items || []);
+      toast(`"${res.item.title}" (${res.importedCount}개 파일) 추가 완료`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const handleConfirmDeleteSourceZip = async () => {
+    if (!pendingZipCleanup) return;
+    try {
+      const res = await window.rona.media.deleteSourceZip({
+        sourceZipToken: pendingZipCleanup.sourceZipToken,
+        sourceZipPath: pendingZipCleanup.sourceZipPath,
+      });
+      toast(res.message, res.deleted ? 'success' : 'warning');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setPendingZipCleanup(null);
+    }
+  };
+
+  const handleDeleteVaultItem = async (item: RonaMediaVaultItem) => {
+    if (!window.confirm(`"${item.title}" 보관함 항목(생성된 .ko.srt 자막 포함)을 삭제하시겠습니까?`)) {
+      return;
+    }
+    try {
+      await window.rona.media.deleteItem(item.id);
+      setItems((prev) => prev.filter((x) => x.id !== item.id));
+      toast(`"${item.title}" 항목을 삭제했습니다.`, 'info');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleClearKoSrt = async (item: RonaMediaVaultItem, trackIndex?: number) => {
+    try {
+      const res = await window.rona.media.clearSubtitleCache({
+        itemId: item.id,
+        trackIndex,
+      });
+      const vaultRes = await window.rona.media.listVault();
+      setItems(vaultRes.items || []);
+      toast(`캐시된 .ko.srt 자막 ${res.deletedCount}개를 초기화했습니다.`, 'info');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleShowRangeStreamInfo = async (item: RonaMediaVaultItem, trackIndex = 0) => {
+    try {
+      const info = await window.rona.media.getStreamUrl({
+        itemId: item.id,
+        trackIndex,
+      });
+      const track = item.tracks[trackIndex];
+      setStreamInfoModal({
+        title: track ? `${item.title} — ${track.fileName}` : item.title,
+        url: info.url,
+        webViewUrl: info.webViewUrl,
+        mimeType: info.mimeType,
+        sizeBytes: info.sizeBytes,
+      });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  // ==================== Playlist Actions ====================
+
+  const persistPlaylists = async (next: RonaMediaPlaylist[]) => {
+    setPlaylists(next);
+    const saved = await window.rona.media.savePlaylists(next);
+    setPlaylists(saved);
+  };
+
+  const handleCreatePlaylist = async () => {
+    const trimmed = newPlaylistName.trim();
+    if (!trimmed) return;
+    const now = Date.now();
+    const created: RonaMediaPlaylist = {
+      id: `pl_${now}`,
+      name: trimmed,
+      backgroundAudioDefault: true,
+      items: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    const next = [created, ...playlists];
+    await persistPlaylists(next);
+    setSelectedPlaylistId(created.id);
+    setNewPlaylistName('');
+    toast(`"${trimmed}" 재생목록을 생성했습니다.`, 'success');
+  };
+
+  const handleAddTrackToPlaylist = async (
+    playlistId: string,
+    item: RonaMediaVaultItem,
+    track: RonaMediaTrackEntry
+  ) => {
+    const ref: RonaMediaPlaylistItemRef = {
+      itemId: item.id,
+      trackIndex: track.index,
+      title: item.trackCount > 1 ? `${item.title} - ${track.fileName}` : item.title,
+      relPath: track.relPath,
+      mediaKind: track.mediaKind,
+      durationSec: track.durationSec,
+    };
+    const next = playlists.map((pl) =>
+      pl.id === playlistId
+        ? { ...pl, items: [...pl.items, ref], updatedAt: Date.now() }
+        : pl
+    );
+    await persistPlaylists(next);
+    setPlaylistPickerTarget(null);
+    toast('재생목록에 트랙을 추가했습니다.', 'success');
+  };
+
+  const handleAddAllTracksToNewOrActivePlaylist = async (item: RonaMediaVaultItem) => {
+    const refs: RonaMediaPlaylistItemRef[] = item.tracks.map((t) => ({
+      itemId: item.id,
+      trackIndex: t.index,
+      title: item.trackCount > 1 ? `${item.title} - ${t.fileName}` : item.title,
+      relPath: t.relPath,
+      mediaKind: t.mediaKind,
+      durationSec: t.durationSec,
+    }));
+    const now = Date.now();
+    if (activePlaylist) {
+      const next = playlists.map((pl) =>
+        pl.id === activePlaylist.id
+          ? { ...pl, items: [...pl.items, ...refs], updatedAt: now }
+          : pl
+      );
+      await persistPlaylists(next);
+      toast(`"${activePlaylist.name}" 재생목록에 ${refs.length}개 트랙을 담았습니다.`, 'success');
+    } else {
+      const created: RonaMediaPlaylist = {
+        id: `pl_${now}`,
+        name: item.title,
+        backgroundAudioDefault: item.mediaKind === 'audio',
+        items: refs,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await persistPlaylists([created, ...playlists]);
+      setSelectedPlaylistId(created.id);
+      toast(`"${created.name}" 새 재생목록을 만들었습니다.`, 'success');
+    }
+  };
+
+  const handleMovePlaylistTrack = async (plId: string, idx: number, dir: -1 | 1) => {
+    const pl = playlists.find((p) => p.id === plId);
+    if (!pl) return;
+    const targetIdx = idx + dir;
+    if (targetIdx < 0 || targetIdx >= pl.items.length) return;
+    const copy = [...pl.items];
+    const [moved] = copy.splice(idx, 1);
+    copy.splice(targetIdx, 0, moved);
+    await persistPlaylists(
+      playlists.map((p) => (p.id === plId ? { ...p, items: copy, updatedAt: Date.now() } : p))
+    );
+  };
+
+  const handleRemovePlaylistTrack = async (plId: string, idx: number) => {
+    await persistPlaylists(
+      playlists.map((p) =>
+        p.id === plId
+          ? { ...p, items: p.items.filter((_, i) => i !== idx), updatedAt: Date.now() }
+          : p
+      )
+    );
+  };
+
+  const handleDeletePlaylist = async (pl: RonaMediaPlaylist) => {
+    if (!window.confirm(`"${pl.name}" 재생목록을 삭제하시겠습니까? (보관함 원본 파일은 유지됩니다)`)) {
+      return;
+    }
+    const next = playlists.filter((p) => p.id !== pl.id);
+    await persistPlaylists(next);
+    setSelectedPlaylistId(next[0]?.id || '');
+  };
+
+  // ==================== Settings & ASR Download Actions ====================
+
+  const updateSettings = async (patch: Partial<RonaMediaSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+    try {
+      const saved = await window.rona.media.saveSettings(patch);
+      setSettings((prev) => ({ ...prev, ...saved }));
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleDownloadAsrModel = async () => {
+    const controller = new AbortController();
+    asrAbortRef.current = controller;
+    setAsrProgress({ phase: '다운로드 준비 중…', percent: 0 });
+    try {
+      const st = await window.rona.media.downloadAsrModel({
+        signal: controller.signal,
+        onProgress: (prog) => setAsrProgress(prog),
+      });
+      setSubStatus(st);
+      toast('SenseVoice-small 온디바이스 음성인식 모델 다운로드 완료!', 'success');
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        toast('SenseVoice-small 다운로드가 취소되었습니다.', 'info');
+      } else {
+        toast(err instanceof Error ? err.message : String(err), 'error');
+      }
+    } finally {
+      asrAbortRef.current = null;
+      setAsrProgress(null);
+    }
+  };
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-zinc-50 text-zinc-900 dark:bg-[#0B0D12] dark:text-zinc-100">
+      {/* Top Module Navigation Header */}
+      <header className="sticky top-0 z-20 border-b border-zinc-200/80 bg-white/90 px-4 py-3 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#10131B]/90">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-500/15 text-rose-500">
+              <Film className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm font-bold tracking-tight">RONA 미디어 플레이어</h1>
+                <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-500">
+                  LibVLC · arm64
+                </span>
+                {settings.koSubtitleEnabled && (
+                  <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-400">
+                    실시간 한글자막 ON
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                비공개 보관함 (.nomedia) · CP949/Shift-JIS 복구 · SenseVoice + TranslateGemma 4B
+              </p>
+            </div>
+          </div>
+
+          <nav className="flex items-center gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-900">
+            <button
+              type="button"
+              onClick={() => setActiveTab('library')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === 'library'
+                  ? 'bg-white text-rose-600 shadow-xs dark:bg-zinc-800 dark:text-rose-400'
+                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+              }`}
+            >
+              <Film className="h-3.5 w-3.5" />
+              보관함 ({items.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('playlists')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === 'playlists'
+                  ? 'bg-white text-rose-600 shadow-xs dark:bg-zinc-800 dark:text-rose-400'
+                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+              }`}
+            >
+              <ListMusic className="h-3.5 w-3.5" />
+              재생목록 ({playlists.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('settings');
+                void window.rona.media
+                  .getSubtitleStatus()
+                  .then((st) => setSubStatus(st))
+                  .catch(() => undefined);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === 'settings'
+                  ? 'bg-white text-rose-600 shadow-xs dark:bg-zinc-800 dark:text-rose-400'
+                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+              }`}
+            >
+              <Sliders className="h-3.5 w-3.5" />
+              자막 · 엔진 · HUD
+            </button>
+          </nav>
+        </div>
+      </header>
+
+      {/* Status / Busy Banner */}
+      {(busyLabel || banner) && (
+        <div className="mx-auto mt-3 w-full max-w-6xl px-4">
+          {busyLabel && (
+            <div className="flex items-center gap-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 text-xs font-medium text-sky-600 dark:text-sky-300">
+              <RefreshCw className="h-4 w-4 animate-spin" />
+              <span>{busyLabel}</span>
+            </div>
+          )}
+          {!busyLabel && banner && (
+            <div
+              className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                banner.tone === 'error'
+                  ? 'border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+                  : banner.tone === 'success'
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300'
+              }`}
+            >
+              <span>{banner.text}</span>
+              <button
+                type="button"
+                onClick={() => setBanner(null)}
+                aria-label="알림 닫기"
+                className="rounded p-0.5 opacity-70 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-4 pb-24">
+        {activeTab === 'library' && (
+          <div className="flex flex-col gap-4">
+            {/* Import & Filter Toolbar */}
+            <section className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800/90 dark:bg-[#121621]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  <ShieldCheck className="h-4 w-4 text-emerald-500" />
+                  <span>
+                    보관 경로: <code className="rounded bg-zinc-100 px-1.5 py-0.5 dark:bg-zinc-800">{vaultPath}</code>
+                    {legacyVaultPath ? ' (기존 kora_vault 호환 활성)' : ' (갤러리·탐색기 비노출 / PC MTP 전용)'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={zipCharset}
+                    onChange={(e) => setZipCharset(e.target.value)}
+                    aria-label="ZIP 파일명 복구 인코딩"
+                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 text-xs font-medium dark:border-zinc-700 dark:bg-zinc-800/90"
+                  >
+                    {ZIP_CHARSETS.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    disabled={Boolean(busyLabel)}
+                    onClick={() => void handleImportZip()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-rose-500 disabled:opacity-50"
+                  >
+                    <FileArchive className="h-3.5 w-3.5" />
+                    비공개 ZIP 가져오기
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={Boolean(busyLabel)}
+                    onClick={() => void handlePickFiles()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:hover:bg-zinc-700"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    파일 추가
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void reloadAll()}
+                    aria-label="보관함 새로고침"
+                    className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-800/80">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      ['all', '전체'],
+                      ['video', '영상'],
+                      ['audio', '보이스팩 · 오디오'],
+                      ['kosrt', '.ko.srt 자막 보유'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setMediaFilter(key)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                        mediaFilter === key
+                          ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                          : 'text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative min-w-[210px] flex-1 sm:max-w-xs">
+                  <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-zinc-400" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="제목 또는 파일명 검색…"
+                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50 py-1.5 pr-3 pl-8 text-xs focus:border-rose-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Media Card Grid */}
+            {filteredItems.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-300 bg-white/50 py-16 text-center dark:border-zinc-800 dark:bg-[#121621]/50">
+                <Film className="h-11 w-11 text-zinc-400" />
+                <h2 className="mt-3 text-sm font-bold">보관된 미디어가 없습니다</h2>
+                <p className="mt-1 max-w-md px-4 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  {platform === 'web'
+                    ? 'Android 앱에서 [비공개 ZIP 가져오기]로 영상·보이스팩 .zip을 추가하면 CP949·Shift-JIS 깨진 파일명을 자동 복구하여 .nomedia 비공개 폴더에 보관합니다.'
+                    : '[비공개 ZIP 가져오기] 또는 [파일 추가] 버튼을 눌러 영상·보이스팩을 보관함에 등록해 보세요.'}
+                </p>
+              </div>
+            ) : (
+              <div className="media-card-grid">
+                {filteredItems.map((item) => {
+                  const isExpanded = expandedItemId === item.id;
+                  const resumePct =
+                    item.resumePositionMs && item.durationSec > 0
+                      ? Math.min(100, Math.round((item.resumePositionMs / (item.durationSec * 1000)) * 100))
+                      : 0;
+
+                  return (
+                    <article
+                      key={item.id}
+                      className="flex flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xs transition hover:border-rose-500/40 dark:border-zinc-800 dark:bg-[#131722]"
+                    >
+                      {/* 16:9 Thumbnail Area */}
+                      <div
+                        onClick={() =>
+                          void window.rona.media.openPlayer({
+                            itemId: item.id,
+                            koSubtitle: settings.koSubtitleEnabled,
+                          })
+                        }
+                        className="group relative aspect-video w-full cursor-pointer bg-zinc-950"
+                      >
+                        {item.thumbDataUrl ? (
+                          <img
+                            src={item.thumbDataUrl}
+                            alt={item.title}
+                            className="block h-full w-full object-cover transition group-hover:scale-[1.02]"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-zinc-900 to-zinc-950">
+                            {item.mediaKind === 'audio' ? (
+                              <Headphones className="h-10 w-10 text-sky-400" />
+                            ) : (
+                              <Film className="h-10 w-10 text-rose-400" />
+                            )}
+                            <span className="text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+                              {item.mediaKind === 'audio' ? 'Voice / Audio Pack' : 'LibVLC Video'}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1">
+                          {item.vaultOrigin === 'kora_vault' && (
+                            <span className="rounded-md bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-bold text-black">
+                              kora_vault 호환
+                            </span>
+                          )}
+                          {item.trackCount > 1 && (
+                            <span className="rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                              {item.trackCount}개 트랙
+                            </span>
+                          )}
+                          {item.width > 0 && item.height > 0 && (
+                            <span className="rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] text-zinc-200">
+                              {item.height}p
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="absolute right-2 bottom-2 flex items-center gap-1">
+                          {item.hasKoSrt && (
+                            <span className="inline-flex items-center gap-0.5 rounded-md bg-sky-600/95 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                              <Languages className="h-3 w-3" /> .ko.srt
+                            </span>
+                          )}
+                          {item.durationSec > 0 && (
+                            <span className="rounded-md bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-white">
+                              {formatDuration(item.durationSec)}
+                            </span>
+                          )}
+                        </div>
+
+                        {resumePct > 1 && (
+                          <div className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
+                            <div
+                              className="h-full bg-rose-500"
+                              style={{ width: `${resumePct}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Card Metadata & Actions */}
+                      <div className="flex flex-1 flex-col justify-between gap-3 p-3.5">
+                        <div>
+                          <h3 className="line-clamp-1 text-sm font-bold" title={item.title}>
+                            {item.title}
+                          </h3>
+                          <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                            {item.videoCount > 0 ? `영상 ${item.videoCount}개 ` : ''}
+                            {item.audioCount > 0 ? `오디오 ${item.audioCount}개 ` : ''}·{' '}
+                            {formatBytes(item.totalSizeBytes)}
+                            {item.resumePositionMs && item.resumePositionMs > 2000
+                              ? ` · 이어보기 ${formatMsClock(item.resumePositionMs)}`
+                              : ''}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void window.rona.media.openPlayer({
+                                itemId: item.id,
+                                koSubtitle: settings.koSubtitleEnabled,
+                              })
+                            }
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+                          >
+                            <Play className="h-3.5 w-3.5" />
+                            재생
+                          </button>
+
+                          <button
+                            type="button"
+                            title="백그라운드 재생 (상단 알림 컨트롤)"
+                            onClick={() =>
+                              void window.rona.media.openPlayer({
+                                itemId: item.id,
+                                backgroundPlay: true,
+                                koSubtitle: settings.koSubtitleEnabled,
+                              })
+                            }
+                            className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                          >
+                            <Headphones className="h-3.5 w-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            title="재생목록에 추가"
+                            onClick={() => {
+                              if (item.trackCount === 1 && item.tracks[0]) {
+                                if (playlists.length === 0) {
+                                  void handleAddAllTracksToNewOrActivePlaylist(item);
+                                } else {
+                                  setPlaylistPickerTarget({ item, track: item.tracks[0] });
+                                }
+                              } else {
+                                void handleAddAllTracksToNewOrActivePlaylist(item);
+                              }
+                            }}
+                            className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            title="HTTP Range 스트림 주소"
+                            onClick={() => void handleShowRangeStreamInfo(item, 0)}
+                            className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                          >
+                            <Link2 className="h-3.5 w-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            title="외부 플레이어로 열기 (FileProvider)"
+                            onClick={() =>
+                              void window.rona.media.openExternalPlayer({
+                                itemId: item.id,
+                                trackIndex: 0,
+                              })
+                            }
+                            className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            title="보관함에서 삭제"
+                            onClick={() => void handleDeleteVaultItem(item)}
+                            className="rounded-xl border border-zinc-200 p-2 text-rose-500 hover:bg-rose-500/10 dark:border-zinc-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        {(item.trackCount > 1 || item.hasKoSrt) && (
+                          <div className="flex items-center justify-between border-t border-zinc-100 pt-2 text-[11px] dark:border-zinc-800">
+                            {item.trackCount > 1 ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedItemId(isExpanded ? null : item.id)
+                                }
+                                className="inline-flex items-center gap-1 font-semibold text-zinc-600 hover:text-rose-500 dark:text-zinc-300"
+                              >
+                                {isExpanded ? (
+                                  <ChevronUp className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                )}
+                                개별 트랙 보기 ({item.trackCount})
+                              </button>
+                            ) : (
+                              <span />
+                            )}
+
+                            {item.hasKoSrt && (
+                              <button
+                                type="button"
+                                onClick={() => void handleClearKoSrt(item)}
+                                className="text-sky-600 hover:underline dark:text-sky-400"
+                              >
+                                .ko.srt 캐시 초기화
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {isExpanded && item.tracks.length > 0 && (
+                          <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl bg-zinc-50 p-2 dark:bg-zinc-900/90">
+                            {item.tracks.map((tr) => (
+                              <div
+                                key={tr.index}
+                                className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void window.rona.media.openPlayer({
+                                      itemId: item.id,
+                                      trackIndex: tr.index,
+                                      koSubtitle: settings.koSubtitleEnabled,
+                                    })
+                                  }
+                                  className="min-w-0 flex-1 truncate text-left font-medium"
+                                >
+                                  {tr.index + 1}. {tr.fileName}
+                                </button>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  {tr.hasKoSrt && (
+                                    <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-bold text-sky-400">
+                                      SRT
+                                    </span>
+                                  )}
+                                  <span className="font-mono text-[10px] text-zinc-400">
+                                    {formatDuration(tr.durationSec)}
+                                  </span>
+                                  {playlists.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPlaylistPickerTarget({ item, track: tr })
+                                      }
+                                      title="재생목록에 추가"
+                                      className="rounded p-1 hover:bg-zinc-300 dark:hover:bg-zinc-700"
+                                    >
+                                      <Plus className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== Playlists Tab ==================== */}
+        {activeTab === 'playlists' && (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+            {/* Playlist Sidebar */}
+            <aside className="flex flex-col gap-3 rounded-2xl border border-zinc-200 bg-white p-4 md:col-span-4 dark:border-zinc-800 dark:bg-[#121621]">
+              <h2 className="text-sm font-bold">내 재생목록</h2>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={newPlaylistName}
+                  onChange={(e) => setNewPlaylistName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleCreatePlaylist();
+                  }}
+                  placeholder="새 재생목록 이름 (예: 보이스팩)"
+                  className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs focus:border-rose-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleCreatePlaylist()}
+                  className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  생성
+                </button>
+              </div>
+
+              {playlists.length === 0 ? (
+                <p className="py-8 text-center text-xs text-zinc-500">
+                  생성된 재생목록이 없습니다. 새 목록을 만들고 보관함 트랙을 담아보세요.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {playlists.map((pl) => (
+                    <div
+                      key={pl.id}
+                      onClick={() => setSelectedPlaylistId(pl.id)}
+                      className={`flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2.5 transition ${
+                        activePlaylist?.id === pl.id
+                          ? 'border-rose-500/50 bg-rose-500/10'
+                          : 'border-transparent bg-zinc-50 hover:bg-zinc-100 dark:bg-zinc-900/70 dark:hover:bg-zinc-800'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold">{pl.name}</p>
+                        <p className="text-[11px] text-zinc-500">
+                          {pl.items.length}개 트랙
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeletePlaylist(pl);
+                        }}
+                        aria-label="재생목록 삭제"
+                        className="rounded-lg p-1.5 text-zinc-400 hover:text-rose-500"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </aside>
+
+            {/* Active Playlist Detail */}
+            <section className="flex flex-col gap-3 rounded-2xl border border-zinc-200 bg-white p-4 md:col-span-8 dark:border-zinc-800 dark:bg-[#121621]">
+              {!activePlaylist ? (
+                <div className="flex flex-1 flex-col items-center justify-center py-16 text-center text-xs text-zinc-500">
+                  <ListMusic className="mb-2 h-9 w-9 text-zinc-400" />
+                  좌측에서 재생목록을 생성하거나 선택해 주세요.
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-3 dark:border-zinc-800">
+                    <div>
+                      <h3 className="text-base font-bold">{activePlaylist.name}</h3>
+                      <p className="text-xs text-zinc-500">
+                        총 {activePlaylist.items.length}개 트랙
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={activePlaylist.items.length === 0}
+                        onClick={() =>
+                          void window.rona.media.openPlayer({
+                            playlistId: activePlaylist.id,
+                            backgroundPlay: false,
+                            koSubtitle: settings.koSubtitleEnabled,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-40"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        전체 재생
+                      </button>
+                      <button
+                        type="button"
+                        disabled={activePlaylist.items.length === 0}
+                        onClick={() =>
+                          void window.rona.media.openPlayer({
+                            playlistId: activePlaylist.id,
+                            backgroundPlay: true,
+                            koSubtitle: settings.koSubtitleEnabled,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-300 disabled:opacity-40"
+                      >
+                        <Headphones className="h-3.5 w-3.5" />
+                        백그라운드 보이스팩 재생
+                      </button>
+                    </div>
+                  </div>
+
+                  {activePlaylist.items.length === 0 ? (
+                    <p className="py-12 text-center text-xs text-zinc-500">
+                      보관함 탭의 카드에서 [+] 버튼을 눌러 이 재생목록에 영상이나 보이스팩 트랙을 추가하세요.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {activePlaylist.items.map((tr, idx) => (
+                        <div
+                          key={`${tr.itemId}_${tr.trackIndex}_${idx}`}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-zinc-100 bg-zinc-50/70 px-3 py-2 text-xs dark:border-zinc-800/80 dark:bg-zinc-900/60"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void window.rona.media.openPlayer({
+                                playlistId: activePlaylist.id,
+                                trackIndex: idx,
+                                koSubtitle: settings.koSubtitleEnabled,
+                              })
+                            }
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          >
+                            <span className="w-5 font-mono text-[11px] text-zinc-400">
+                              {idx + 1}
+                            </span>
+                            {tr.mediaKind === 'audio' ? (
+                              <Headphones className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                            ) : (
+                              <Film className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                            )}
+                            <span className="truncate font-medium">{tr.title}</span>
+                          </button>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            {tr.durationSec ? (
+                              <span className="mr-1 font-mono text-[11px] text-zinc-400">
+                                {formatDuration(tr.durationSec)}
+                              </span>
+                            ) : null}
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => void handleMovePlaylistTrack(activePlaylist.id, idx, -1)}
+                              className="rounded p-1 hover:bg-zinc-200 disabled:opacity-30 dark:hover:bg-zinc-800"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === activePlaylist.items.length - 1}
+                              onClick={() => void handleMovePlaylistTrack(activePlaylist.id, idx, 1)}
+                              className="rounded p-1 hover:bg-zinc-200 disabled:opacity-30 dark:hover:bg-zinc-800"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemovePlaylistTrack(activePlaylist.id, idx)}
+                              className="rounded p-1 text-rose-500 hover:bg-rose-500/10"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* ==================== Subtitle, Engine & HUD Settings Tab ==================== */}
+        {activeTab === 'settings' && (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {/* 1. Real-time Korean Subtitle & sherpa-onnx ASR Card */}
+            <section className="flex flex-col gap-4 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-[#121621]">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="flex items-center gap-2 text-sm font-bold">
+                    <Languages className="h-4 w-4 text-sky-400" />
+                    실시간 한글 자막 파이프라인 (.ko.srt 자동 캐싱)
+                  </h2>
+                  <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                    켜져 있을 때만 재생 위치 +10~15초 선행 오디오(16kHz PCM)를 추출해 음성 인식·번역을 수행합니다.
+                  </p>
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={settings.koSubtitleEnabled}
+                    onChange={(e) =>
+                      void updateSettings({ koSubtitleEnabled: e.target.checked })
+                    }
+                    className="h-4 w-4 accent-rose-600"
+                  />
+                  <span className="text-xs font-bold">
+                    {settings.koSubtitleEnabled ? 'ON' : 'OFF'}
+                  </span>
+                </label>
+              </div>
+
+              {/* SenseVoice-small Status Box */}
+              <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3.5 dark:border-zinc-800 dark:bg-zinc-900/70">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-xs font-bold">
+                      <Cpu className="h-3.5 w-3.5 text-sky-400" />
+                      sherpa-onnx · SenseVoice-small (온디바이스 ASR)
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {subStatus?.asrReady
+                        ? `준비 완료 (${subStatus.asrModelName})`
+                        : '미설치 — 최초 1회 다운로드(~238MB, int8 양자화) 필요'}
+                    </p>
+                  </div>
+
+                  {subStatus?.asrReady ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-500">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> 준비됨
+                    </span>
+                  ) : asrProgress ? (
+                    <button
+                      type="button"
+                      onClick={() => asrAbortRef.current?.abort()}
+                      className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-400"
+                    >
+                      <X className="h-3.5 w-3.5" /> 취소
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadAsrModel()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      SenseVoice 다운로드
+                    </button>
+                  )}
+                </div>
+
+                {asrProgress && (
+                  <div className="mt-3 space-y-1">
+                    <div className="flex justify-between text-[11px] text-zinc-400">
+                      <span>{asrProgress.phase}</span>
+                      <span>
+                        {asrProgress.percent}%
+                        {asrProgress.downloadedMB !== undefined
+                          ? ` (${asrProgress.downloadedMB} / ${asrProgress.totalMB || 238} MB)`
+                          : ''}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-700">
+                      <div
+                        className="h-full bg-sky-500 transition-all"
+                        style={{ width: `${Math.min(100, asrProgress.percent)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-zinc-600 dark:text-zinc-300">
+                    원본 음성 언어
+                  </span>
+                  <select
+                    value={settings.sourceLanguage}
+                    onChange={(e) =>
+                      void updateSettings({
+                        sourceLanguage: e.target.value as RonaMediaSettings['sourceLanguage'],
+                      })
+                    }
+                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
+                  >
+                    <option value="auto">자동 감지 (한/일/영/중)</option>
+                    <option value="ja">일본어 (Japanese)</option>
+                    <option value="en">영어 (English)</option>
+                    <option value="zh">중국어 (Chinese)</option>
+                    <option value="ko">한국어 자막 전사</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-zinc-600 dark:text-zinc-300">
+                    선행 추출 구간: +{settings.lookAheadSec}초
+                  </span>
+                  <input
+                    type="range"
+                    min={10}
+                    max={15}
+                    step={1}
+                    value={settings.lookAheadSec}
+                    onChange={(e) =>
+                      void updateSettings({ lookAheadSec: Number(e.target.value) })
+                    }
+                    className="mt-2 accent-rose-600"
+                  />
+                </label>
+              </div>
+            </section>
+
+            {/* 2. Translation Engine Auto-Swap Card */}
+            <section className="flex flex-col gap-4 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-[#121621]">
+              <div>
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <Sparkles className="h-4 w-4 text-rose-400" />
+                  번역 엔진 교체 & Auto-Swap 메모리 보호
+                </h2>
+                <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                  자막 ON 시 메인 LLM <code>/slots/0</code> KV 스냅샷을 저장 후 안전 언로드하고, RP 프롬프트·RAG를 차단한 경량 문맥(직전 1~2줄)으로만 호출합니다. 플레이어 종료 시 자동 언로드됩니다.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-zinc-600 dark:text-zinc-300">
+                    번역 엔진 선택
+                  </span>
+                  <select
+                    value={settings.translationEngine}
+                    onChange={(e) =>
+                      void updateSettings({
+                        translationEngine: e.target.value as RonaSubtitleTranslationEngine,
+                      })
+                    }
+                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
+                  >
+                    <option value="translategemma">TranslateGemma 4B (기본 Auto-Swap)</option>
+                    <option value="uncensored_gguf">비검열 로컬 GGUF (Auto-Swap)</option>
+                    <option value="remote_api">원격 API (OpenAI 호환)</option>
+                    <option value="aicore">온디바이스 AICore (Gemini Nano)</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-zinc-600 dark:text-zinc-300">
+                    로컬 GGUF 컨텍스트 (n_ctx 고정)
+                  </span>
+                  <select
+                    value={settings.translationContextSize}
+                    onChange={(e) =>
+                      void updateSettings({
+                        translationContextSize: Number(e.target.value),
+                      })
+                    }
+                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
+                  >
+                    <option value={512}>512 ctx (초경량 · 최저 RAM)</option>
+                    <option value={768}>768 ctx (권장 · 약 3.5~4GB 예산)</option>
+                    <option value={1024}>1024 ctx (상한)</option>
+                  </select>
+                </label>
+              </div>
+
+              {(settings.translationEngine === 'translategemma' ||
+                settings.translationEngine === 'uncensored_gguf') && (
+                <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-900/70">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {settings.translationEngine === 'translategemma'
+                        ? 'TranslateGemma 4B GGUF 모델 (Q4_K_M / Q4_0)'
+                        : '비검열 로컬 GGUF 모델 선택'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void window.rona.models.openModelHub({
+                          tab: 'hf',
+                          hfFilter: 'translategemma',
+                        })
+                      }
+                      className="text-[11px] font-bold text-rose-500 hover:underline"
+                    >
+                      모델 허브에서 받기 →
+                    </button>
+                  </div>
+
+                  <select
+                    value={
+                      settings.translationEngine === 'translategemma'
+                        ? settings.translateGemmaModelPath || ''
+                        : settings.uncensoredGgufModelPath || ''
+                    }
+                    onChange={(e) =>
+                      void updateSettings(
+                        settings.translationEngine === 'translategemma'
+                          ? { translateGemmaModelPath: e.target.value }
+                          : { uncensoredGgufModelPath: e.target.value }
+                      )
+                    }
+                    className="w-full rounded-xl border border-zinc-200 bg-white px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-800"
+                  >
+                    <option value="">
+                      자동 선택 (rona_vault/llm_models 내 최적 모델)
+                    </option>
+                    {(subStatus?.ggufCandidates || []).map((m) => (
+                      <option key={m.path} value={m.path}>
+                        {m.name} ({formatBytes(m.sizeBytes)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {settings.translationEngine === 'remote_api' && (
+                <div className="grid grid-cols-1 gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-900/70">
+                  <input
+                    type="url"
+                    value={settings.remoteApiBaseUrl || ''}
+                    onChange={(e) => void updateSettings({ remoteApiBaseUrl: e.target.value })}
+                    placeholder="API Base URL (예: https://api.openai.com/v1)"
+                    className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 dark:border-zinc-700 dark:bg-zinc-800"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={settings.remoteApiModel || ''}
+                      onChange={(e) => void updateSettings({ remoteApiModel: e.target.value })}
+                      placeholder="모델명 (예: gpt-4o-mini)"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 dark:border-zinc-700 dark:bg-zinc-800"
+                    />
+                    <input
+                      type="password"
+                      value={settings.remoteApiKey || ''}
+                      onChange={(e) => void updateSettings({ remoteApiKey: e.target.value })}
+                      placeholder="API Key"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 dark:border-zinc-700 dark:bg-zinc-800"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <label className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-zinc-600 dark:text-zinc-300">
+                  플레이어 종료 시 이전 메인 LLM 및 /slots/0 스냅샷 즉시 자동 복원
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoRestoreMainLlmOnExit}
+                  onChange={(e) =>
+                    void updateSettings({ autoRestoreMainLlmOnExit: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-rose-600"
+                />
+              </label>
+            </section>
+
+            {/* 3. Touch Gesture & 60fps HUD Tuning Card */}
+            <section className="flex flex-col gap-4 rounded-2xl border border-zinc-200 bg-white p-4 lg:col-span-2 dark:border-zinc-800 dark:bg-[#121621]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="flex items-center gap-2 text-sm font-bold">
+                    <Sliders className="h-4 w-4 text-emerald-400" />
+                    60fps 터치 제스처 감도 & HUD 설정
+                  </h2>
+                  <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                    좌/우 더블탭 누적 탐색, 가로 정밀 시킹 HUD, 좌측 밝기(종료 시 원복), 우측 볼륨, 길게 눌러 배속 재생을 튜닝합니다.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void window.rona.ui.useBuiltinFallback()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  내장 기본 화면으로 폴백
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold">좌/우 더블탭 이동 시간</span>
+                  <select
+                    value={settings.doubleTapSeekSec}
+                    onChange={(e) =>
+                      void updateSettings({ doubleTapSeekSec: Number(e.target.value) })
+                    }
+                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
+                  >
+                    <option value={5}>5초 (연속 탭 누적)</option>
+                    <option value={10}>10초 (기본 · 연속 탭 누적)</option>
+                    <option value={15}>15초 (연속 탭 누적)</option>
+                    <option value={30}>30초 (연속 탭 누적)</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold">길게 누르기 배속 재생</span>
+                  <select
+                    value={settings.longPressSpeed}
+                    onChange={(e) =>
+                      void updateSettings({ longPressSpeed: Number(e.target.value) })
+                    }
+                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
+                  >
+                    <option value={1.5}>1.5x 배속</option>
+                    <option value={2.0}>2.0x 배속 (기본)</option>
+                    <option value={2.5}>2.5x 배속</option>
+                    <option value={3.0}>3.0x 배속</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold">
+                    가로 시킹 드래그 감도: {settings.seekSensitivity.toFixed(1)}x
+                  </span>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={2.0}
+                    step={0.1}
+                    value={settings.seekSensitivity}
+                    onChange={(e) =>
+                      void updateSettings({ seekSensitivity: Number(e.target.value) })
+                    }
+                    className="mt-2 accent-rose-600"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold">
+                    좌/우 세로 드래그(밝기·음량) 감도: {settings.verticalSensitivity.toFixed(1)}x
+                  </span>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={2.0}
+                    step={0.1}
+                    value={settings.verticalSensitivity}
+                    onChange={(e) =>
+                      void updateSettings({ verticalSensitivity: Number(e.target.value) })
+                    }
+                    className="mt-2 accent-rose-600"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold">
+                    한글 자막 글자 크기: {settings.subtitleFontSizeSp}sp
+                  </span>
+                  <input
+                    type="range"
+                    min={14}
+                    max={28}
+                    step={1}
+                    value={settings.subtitleFontSizeSp}
+                    onChange={(e) =>
+                      void updateSettings({ subtitleFontSizeSp: Number(e.target.value) })
+                    }
+                    className="mt-2 accent-rose-600"
+                  />
+                </label>
+
+                <div className="flex flex-col justify-center gap-2">
+                  <label className="flex items-center justify-between">
+                    <span>오디오·보이스팩 백그라운드 재생 기본 ON</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.backgroundPlayForAudio}
+                      onChange={(e) =>
+                        void updateSettings({ backgroundPlayForAudio: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-rose-600"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between">
+                    <span>영상 백그라운드 음성 재생 기본 ON</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.backgroundPlayForVideo}
+                      onChange={(e) =>
+                        void updateSettings({ backgroundPlayForVideo: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-rose-600"
+                    />
+                  </label>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+      </main>
+
+      {/* Bottom Live Background Mini Now-Playing Bar */}
+      {playbackState.active && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur-md dark:border-zinc-800 dark:bg-[#111520]/95">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() =>
+                void window.rona.media.openPlayer({
+                  itemId: playbackState.itemId,
+                  trackIndex: playbackState.trackIndex,
+                })
+              }
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+            >
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
+                <Headphones className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold">{playbackState.title || '재생 중'}</p>
+                <p className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
+                  {formatMsClock(playbackState.positionMs)} / {formatMsClock(playbackState.durationMs)}
+                  {playbackState.backgroundServiceRunning ? ' · 상단 알림 활성' : ''}
+                </p>
+              </div>
+            </button>
+
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  void window.rona.media
+                    .controlPlayback({ action: 'prev' })
+                    .then(setPlaybackState)
+                }
+                aria-label="이전"
+                className="rounded-lg p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                <SkipBack className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void window.rona.media
+                    .controlPlayback({ action: 'toggle' })
+                    .then(setPlaybackState)
+                }
+                aria-label="재생/일시정지"
+                className="rounded-xl bg-rose-600 p-2 text-white hover:bg-rose-500"
+              >
+                {playbackState.playing ? (
+                  <Pause className="h-4 w-4" />
+                ) : (
+                  <Play className="h-4 w-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void window.rona.media
+                    .controlPlayback({ action: 'next' })
+                    .then(setPlaybackState)
+                }
+                aria-label="다음"
+                className="rounded-lg p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                <SkipForward className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void window.rona.media
+                    .controlPlayback({ action: 'stop' })
+                    .then(setPlaybackState)
+                }
+                aria-label="정지"
+                className="rounded-lg p-2 text-rose-500 hover:bg-rose-500/10"
+              >
+                <Square className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 1. Post-Import Source .zip Deletion Recommendation Modal (<dialog>) */}
+      <dialog
+        ref={zipCleanupDialogRef}
+        aria-labelledby="zip-del-modal-title"
+        onClose={() => setPendingZipCleanup(null)}
+        className="m-auto w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-900 p-5 text-zinc-100 backdrop:bg-black/65"
+      >
+        <h1 id="zip-del-modal-title" className="text-base font-bold">
+          가져오기 완료 · 원본 .zip 삭제 권장
+        </h1>
+        <p className="mt-2 text-xs leading-relaxed text-zinc-300">
+          {pendingZipCleanup?.recommendMessage}
+        </p>
+        {pendingZipCleanup && (
+          <div className="mt-3 space-y-1 rounded-xl bg-zinc-800/90 p-3 text-xs">
+            <p className="font-semibold text-white">{pendingZipCleanup.sourceZipName}</p>
+            <p className="text-zinc-400">
+              용량: {formatBytes(pendingZipCleanup.sourceZipSizeBytes || 0)} · 복구 인코딩:{' '}
+              {pendingZipCleanup.recoveredCharset}
+            </p>
+          </div>
+        )}
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            autoFocus
+            onClick={() => setPendingZipCleanup(null)}
+            className="rounded-xl border border-zinc-700 px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+          >
+            나중에 직접 삭제
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleConfirmDeleteSourceZip()}
+            className="rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+          >
+            원본 .zip 즉시 삭제
+          </button>
+        </div>
+      </dialog>
+
+      {/* 2. Playlist Picker Modal (<dialog>) */}
+      <dialog
+        ref={playlistPickerDialogRef}
+        aria-labelledby="pl-pick-modal-title"
+        onClose={() => setPlaylistPickerTarget(null)}
+        className="m-auto w-full max-w-sm rounded-2xl border border-zinc-700 bg-zinc-900 p-5 text-zinc-100 backdrop:bg-black/65"
+      >
+        <h1 id="pl-pick-modal-title" className="text-sm font-bold">
+          담을 재생목록 선택
+        </h1>
+        <p className="mt-1 truncate text-xs text-zinc-400">
+          {playlistPickerTarget?.track.fileName}
+        </p>
+        <div className="mt-3 max-h-60 space-y-1.5 overflow-y-auto">
+          {playlists.map((pl) => (
+            <button
+              key={pl.id}
+              type="button"
+              onClick={() => {
+                if (playlistPickerTarget) {
+                  void handleAddTrackToPlaylist(
+                    pl.id,
+                    playlistPickerTarget.item,
+                    playlistPickerTarget.track
+                  );
+                }
+              }}
+              className="flex w-full items-center justify-between rounded-xl bg-zinc-800 px-3 py-2.5 text-left text-xs font-semibold hover:bg-zinc-700"
+            >
+              <span>{pl.name}</span>
+              <span className="text-zinc-400">{pl.items.length}곡</span>
+            </button>
+          ))}
+        </div>
+        <div className="mt-4 flex justify-end">
+          <button
+            type="button"
+            autoFocus
+            onClick={() => setPlaylistPickerTarget(null)}
+            className="rounded-xl border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300"
+          >
+            닫기
+          </button>
+        </div>
+      </dialog>
+
+      {/* 3. HTTP Range Stream Info Modal (<dialog>) */}
+      <dialog
+        ref={streamInfoDialogRef}
+        aria-labelledby="stream-modal-title"
+        onClose={() => setStreamInfoModal(null)}
+        className="m-auto w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-900 p-5 text-zinc-100 backdrop:bg-black/65"
+      >
+        <h1 id="stream-modal-title" className="text-sm font-bold">
+          HTTP 206 Range 스트림 엔드포인트
+        </h1>
+        <p className="mt-1 truncate text-xs text-zinc-400">{streamInfoModal?.title}</p>
+        {streamInfoModal && (
+          <div className="mt-3 space-y-2 text-xs">
+            <div className="rounded-xl bg-zinc-800 p-2.5">
+              <p className="text-[10px] font-bold text-zinc-400">Loopback Range URL (206 Partial Content)</p>
+              <p className="mt-1 break-all font-mono text-[11px] text-sky-300">{streamInfoModal.url}</p>
+            </div>
+            <p className="text-[11px] text-zinc-400">
+              MIME: {streamInfoModal.mimeType} · 크기: {formatBytes(streamInfoModal.sizeBytes)} · 대용량 즉시 시킹 지원
+            </p>
+          </div>
+        )}
+        <div className="mt-4 flex justify-end gap-2">
+          {streamInfoModal && (
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(streamInfoModal.url);
+                toast('HTTP Range 스트림 URL을 복사했습니다.', 'success');
+              }}
+              className="rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              URL 복사
+            </button>
+          )}
+          <button
+            type="button"
+            autoFocus
+            onClick={() => setStreamInfoModal(null)}
+            className="rounded-xl border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300"
+          >
+            닫기
+          </button>
+        </div>
+      </dialog>
+    </div>
+  );
+};

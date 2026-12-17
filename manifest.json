@@ -2,7 +2,7 @@
   "schemaVersion": "1.0",
   "id": "rona-mod-media",
   "name": "미디어",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "비공개 ZIP 미디어 보관함 · LibVLC 60fps 제스처 플레이어 · SenseVoice + TranslateGemma 실시간 한글 자막 모듈",
   "icon": "film",
   "accent": "#F43F5E",

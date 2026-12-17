@@ -364,6 +364,44 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleOpenPlayer = async (opts: {
+    itemId?: string;
+    trackIndex?: number;
+    playlistId?: string;
+    startPositionMs?: number;
+    backgroundPlay?: boolean;
+    koSubtitle?: boolean;
+  }) => {
+    try {
+      await window.rona.media.openPlayer(opts);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleOpenExternalPlayer = async (itemId: string, trackIndex = 0) => {
+    try {
+      await window.rona.media.openExternalPlayer({ itemId, trackIndex });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleResumeMiniBarPlayer = async () => {
+    try {
+      await window.rona.media.openPlayer({});
+    } catch (err) {
+      if (playbackState.itemId) {
+        await handleOpenPlayer({
+          itemId: playbackState.itemId,
+          trackIndex: playbackState.trackIndex,
+        });
+      } else {
+        toast(err instanceof Error ? err.message : String(err), 'error');
+      }
+    }
+  };
+
   // ==================== Playlist Actions ====================
 
   const persistPlaylists = async (next: RonaMediaPlaylist[]) => {
@@ -747,7 +785,7 @@ export const App: React.FC = () => {
                       {/* 16:9 Thumbnail Area */}
                       <div
                         onClick={() =>
-                          void window.rona.media.openPlayer({
+                          void handleOpenPlayer({
                             itemId: item.id,
                             koSubtitle: settings.koSubtitleEnabled,
                           })
@@ -834,7 +872,7 @@ export const App: React.FC = () => {
                           <button
                             type="button"
                             onClick={() =>
-                              void window.rona.media.openPlayer({
+                              void handleOpenPlayer({
                                 itemId: item.id,
                                 koSubtitle: settings.koSubtitleEnabled,
                               })
@@ -849,7 +887,7 @@ export const App: React.FC = () => {
                             type="button"
                             title="백그라운드 재생 (상단 알림 컨트롤)"
                             onClick={() =>
-                              void window.rona.media.openPlayer({
+                              void handleOpenPlayer({
                                 itemId: item.id,
                                 backgroundPlay: true,
                                 koSubtitle: settings.koSubtitleEnabled,
@@ -891,12 +929,7 @@ export const App: React.FC = () => {
                           <button
                             type="button"
                             title="외부 플레이어로 열기 (FileProvider)"
-                            onClick={() =>
-                              void window.rona.media.openExternalPlayer({
-                                itemId: item.id,
-                                trackIndex: 0,
-                              })
-                            }
+                            onClick={() => void handleOpenExternalPlayer(item.id, 0)}
                             className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
@@ -955,7 +988,7 @@ export const App: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    void window.rona.media.openPlayer({
+                                    void handleOpenPlayer({
                                       itemId: item.id,
                                       trackIndex: tr.index,
                                       koSubtitle: settings.koSubtitleEnabled,
@@ -1087,7 +1120,7 @@ export const App: React.FC = () => {
                         type="button"
                         disabled={activePlaylist.items.length === 0}
                         onClick={() =>
-                          void window.rona.media.openPlayer({
+                          void handleOpenPlayer({
                             playlistId: activePlaylist.id,
                             backgroundPlay: false,
                             koSubtitle: settings.koSubtitleEnabled,
@@ -1102,7 +1135,7 @@ export const App: React.FC = () => {
                         type="button"
                         disabled={activePlaylist.items.length === 0}
                         onClick={() =>
-                          void window.rona.media.openPlayer({
+                          void handleOpenPlayer({
                             playlistId: activePlaylist.id,
                             backgroundPlay: true,
                             koSubtitle: settings.koSubtitleEnabled,
@@ -1130,7 +1163,7 @@ export const App: React.FC = () => {
                           <button
                             type="button"
                             onClick={() =>
-                              void window.rona.media.openPlayer({
+                              void handleOpenPlayer({
                                 playlistId: activePlaylist.id,
                                 trackIndex: idx,
                                 koSubtitle: settings.koSubtitleEnabled,
@@ -1609,12 +1642,7 @@ export const App: React.FC = () => {
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
             <button
               type="button"
-              onClick={() =>
-                void window.rona.media.openPlayer({
-                  itemId: playbackState.itemId,
-                  trackIndex: playbackState.trackIndex,
-                })
-              }
+              onClick={() => void handleResumeMiniBarPlayer()}
               className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
             >
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">

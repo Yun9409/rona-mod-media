@@ -35,12 +35,14 @@ import type {
   RonaMediaPlaybackState,
   RonaMediaPlaylist,
   RonaMediaPlaylistItemRef,
+  RonaMediaSceneHit,
   RonaMediaSettings,
   RonaMediaSubtitleEngineStatus,
   RonaMediaTrackEntry,
   RonaMediaVaultItem,
   RonaSubtitleTranslationEngine,
 } from './rona-sdk';
+import moduleManifest from '../manifest.json';
 
 type ModuleTab = 'library' | 'playlists' | 'settings';
 type MediaFilter = 'all' | 'video' | 'audio' | 'kosrt';
@@ -157,6 +159,13 @@ export const App: React.FC = () => {
   } | null>(null);
   const streamInfoDialogRef = useRef<HTMLDialogElement | null>(null);
 
+  const [sceneSearchTarget, setSceneSearchTarget] = useState<RonaMediaVaultItem | null>(null);
+  const [sceneQuery, setSceneQuery] = useState('');
+  const [sceneBusy, setSceneBusy] = useState(false);
+  const [sceneHits, setSceneHits] = useState<RonaMediaSceneHit[]>([]);
+  const [sceneHint, setSceneHint] = useState('');
+  const sceneSearchDialogRef = useRef<HTMLDialogElement | null>(null);
+
   const toast = useCallback(
     (msg: string, tone: 'info' | 'success' | 'warning' | 'error' = 'info') => {
       setBanner({
@@ -247,6 +256,16 @@ export const App: React.FC = () => {
       d.close();
     }
   }, [streamInfoModal]);
+
+  useEffect(() => {
+    const d = sceneSearchDialogRef.current;
+    if (!d) return;
+    if (sceneSearchTarget) {
+      if (!d.open) d.showModal();
+    } else if (d.open) {
+      d.close();
+    }
+  }, [sceneSearchTarget]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -376,6 +395,54 @@ export const App: React.FC = () => {
       await window.rona.media.openPlayer(opts);
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleOpenSceneSearch = (item?: RonaMediaVaultItem) => {
+    const target = item || items.find((it) => it.videoCount > 0) || items[0] || null;
+    if (!target) {
+      toast('장면을 찾을 영상이 보관함에 없습니다.', 'info');
+      return;
+    }
+    setSceneSearchTarget(target);
+    setSceneQuery('');
+    setSceneHits([]);
+    setSceneHint('');
+  };
+
+  const handleRunSceneSearch = async () => {
+    if (!sceneSearchTarget) return;
+    const q = sceneQuery.trim();
+    if (!q) {
+      setSceneHits([]);
+      setSceneHint('찾고 싶은 장면이나 대사를 입력해 주세요.');
+      return;
+    }
+    if (!window.rona?.media?.searchScenes) {
+      setSceneHint('현재 앱 버전에서는 장면 찾기를 지원하지 않습니다.');
+      return;
+    }
+    setSceneBusy(true);
+    setSceneHint('');
+    try {
+      const res = await window.rona.media.searchScenes({
+        itemId: sceneSearchTarget.id,
+        trackIndex: 0,
+        query: q,
+        topK: 12,
+      });
+      const list = res.hits || [];
+      setSceneHits(list);
+      if (list.length === 0) {
+        setSceneHint(res.message || '일치하는 장면을 찾지 못했습니다.');
+      } else {
+        setSceneHint(`장면 ${list.length}곳을 찾았습니다. 항목을 누르면 해당 구간으로 이동합니다.`);
+      }
+    } catch (err) {
+      setSceneHits([]);
+      setSceneHint(err instanceof Error ? err.message : '장면 찾기 중 문제가 발생했습니다.');
+    } finally {
+      setSceneBusy(false);
     }
   };
 
@@ -565,7 +632,7 @@ export const App: React.FC = () => {
               <div className="flex flex-wrap items-center gap-1.5">
                 <h1 className="truncate text-sm font-bold tracking-tight">RONA 미디어 플레이어</h1>
                 <span className="shrink-0 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-500">
-                  LibVLC · arm64
+                  v{moduleManifest.version}
                 </span>
                 {settings.koSubtitleEnabled && (
                   <span className="shrink-0 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-400">
@@ -760,15 +827,25 @@ export const App: React.FC = () => {
                   ))}
                 </div>
 
-                <div className="relative min-w-[210px] flex-1 sm:max-w-xs">
-                  <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-zinc-400" />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="제목 또는 파일명 검색…"
-                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50 py-1.5 pr-3 pl-8 text-xs focus:border-rose-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900"
-                  />
+                <div className="flex flex-1 items-center gap-2 min-w-0 sm:max-w-md">
+                  <div className="relative min-w-0 flex-1">
+                    <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-zinc-400" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="제목 또는 파일명 검색…"
+                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 pr-3 pl-8 text-xs focus:border-rose-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenSceneSearch()}
+                    className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-rose-500/15 px-3 text-xs font-semibold text-rose-600 transition hover:bg-rose-500/25 dark:text-rose-300"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                    <span>장면 찾기</span>
+                  </button>
                 </div>
               </div>
             </section>
@@ -897,6 +974,15 @@ export const App: React.FC = () => {
                           >
                             <Play className="h-3.5 w-3.5" />
                             재생
+                          </button>
+
+                          <button
+                            type="button"
+                            title="장면 찾기"
+                            onClick={() => handleOpenSceneSearch(item)}
+                            className="rounded-xl border border-zinc-200 p-2 text-rose-500 hover:bg-rose-500/10 dark:border-zinc-700"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
                           </button>
 
                           <button
@@ -1856,6 +1942,137 @@ export const App: React.FC = () => {
             autoFocus
             onClick={() => setStreamInfoModal(null)}
             className="rounded-xl border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300"
+          >
+            닫기
+          </button>
+        </div>
+      </dialog>
+
+      {/* 4. Scene Finder Modal (<dialog>) */}
+      <dialog
+        ref={sceneSearchDialogRef}
+        aria-labelledby="scene-modal-title"
+        onClose={() => setSceneSearchTarget(null)}
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-zinc-700 bg-zinc-900 p-5 text-zinc-100 backdrop:bg-black/65"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <Sparkles className="h-4 w-4 shrink-0 text-rose-400" />
+            <h1 id="scene-modal-title" className="truncate text-sm font-bold">
+              장면 찾기
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSceneSearchTarget(null)}
+            aria-label="닫기"
+            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {items.length > 1 && sceneSearchTarget && (
+          <select
+            value={sceneSearchTarget.id}
+            onChange={(e) => {
+              const found = items.find((it) => it.id === e.target.value);
+              if (found) {
+                setSceneSearchTarget(found);
+                setSceneHits([]);
+                setSceneHint('');
+              }
+            }}
+            aria-label="대상 영상 선택"
+            className="mt-3 h-10 w-full min-w-0 truncate rounded-xl border border-zinc-700 bg-zinc-800 px-3 text-xs font-medium text-zinc-100"
+          >
+            {items.map((it) => (
+              <option key={it.id} value={it.id}>
+                {it.title}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {items.length <= 1 && sceneSearchTarget && (
+          <p className="mt-1 truncate text-xs text-zinc-400">{sceneSearchTarget.title}</p>
+        )}
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleRunSceneSearch();
+          }}
+          className="mt-3 flex items-center gap-2"
+        >
+          <input
+            type="text"
+            value={sceneQuery}
+            onChange={(e) => setSceneQuery(e.target.value)}
+            placeholder="예: 바닷가 대화, 웃는 장면"
+            className="h-10 min-w-0 flex-1 rounded-xl border border-zinc-700 bg-zinc-800 px-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-rose-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={sceneBusy}
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+          >
+            {sceneBusy ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Search className="h-3.5 w-3.5" />
+            )}
+            <span>찾기</span>
+          </button>
+        </form>
+
+        {sceneHint && (
+          <p className="mt-2.5 break-words text-xs text-zinc-400">{sceneHint}</p>
+        )}
+
+        {sceneHits.length > 0 && (
+          <div className="mt-3 max-h-64 space-y-1.5 overflow-y-auto">
+            {sceneHits.map((hit, idx) => (
+              <button
+                key={`${hit.timestampMs}-${idx}`}
+                type="button"
+                onClick={() => {
+                  const target = sceneSearchTarget;
+                  setSceneSearchTarget(null);
+                  if (target) {
+                    void handleOpenPlayer({
+                      itemId: hit.itemId || target.id,
+                      trackIndex: hit.trackIndex ?? 0,
+                      startPositionMs: hit.timestampMs,
+                      koSubtitle: settings.koSubtitleEnabled,
+                    });
+                  }
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-800/80 px-3 py-2.5 text-left transition hover:border-rose-500/60 hover:bg-zinc-800"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="shrink-0 rounded-md bg-rose-500/20 px-1.5 py-0.5 font-mono text-[11px] font-bold text-rose-300 tabular-nums">
+                      {formatMsClock(hit.timestampMs)}
+                    </span>
+                    <span className="truncate text-xs font-semibold text-zinc-100">
+                      {hit.snippet || '일치하는 장면'}
+                    </span>
+                  </div>
+                </div>
+                <span className="shrink-0 text-[11px] font-semibold text-rose-400">
+                  {Math.round((hit.score || 0) * 100)}%
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-4 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setSceneSearchTarget(null)}
+            className="h-9 rounded-xl border border-zinc-700 px-3.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
           >
             닫기
           </button>

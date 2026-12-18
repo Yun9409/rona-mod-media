@@ -46,12 +46,12 @@ type ModuleTab = 'library' | 'playlists' | 'settings';
 type MediaFilter = 'all' | 'video' | 'audio' | 'kosrt';
 
 const ZIP_CHARSETS = [
-  { value: 'auto', label: '인코딩 자동 (UTF-8 / CP949 / Shift-JIS)' },
-  { value: 'EUC-KR', label: 'CP949 / EUC-KR (한국어 파일명)' },
-  { value: 'MS932', label: 'Shift-JIS / MS932 (일본어 파일명)' },
-  { value: 'GBK', label: 'GBK (중국어 간체)' },
-  { value: 'Big5', label: 'Big5 (중국어 번체)' },
-  { value: 'UTF-8', label: 'UTF-8 고정' },
+  { value: 'auto', label: '인코딩 자동' },
+  { value: 'EUC-KR', label: 'CP949 · 한국어' },
+  { value: 'MS932', label: 'Shift-JIS · 일본어' },
+  { value: 'GBK', label: 'GBK · 중국어 간체' },
+  { value: 'Big5', label: 'Big5 · 중국어 번체' },
+  { value: 'UTF-8', label: 'UTF-8' },
 ];
 
 const DEFAULT_SETTINGS: RonaMediaSettings = {
@@ -268,7 +268,7 @@ export const App: React.FC = () => {
   // ==================== Vault Actions ====================
 
   const handleImportZip = async () => {
-    setBusyLabel('ZIP 압축 해제 및 CP949/Shift-JIS 파일명 복구 중…');
+    setBusyLabel('ZIP 압축을 풀고 파일명을 정리하는 중…');
     setBanner(null);
     try {
       const res = await window.rona.media.importZip({ charset: zipCharset });
@@ -288,7 +288,7 @@ export const App: React.FC = () => {
   };
 
   const handlePickFiles = async () => {
-    setBusyLabel('미디어 파일을 비공개 보관함으로 복사 중…');
+    setBusyLabel('미디어 파일을 보관함에 추가하는 중…');
     setBanner(null);
     try {
       const res = await window.rona.media.pickFiles({ multiple: true });
@@ -556,53 +556,53 @@ export const App: React.FC = () => {
     <div className="flex min-h-dvh flex-col bg-zinc-50 text-zinc-900 dark:bg-[#0B0D12] dark:text-zinc-100">
       {/* Top Module Navigation Header */}
       <header className="sticky top-0 z-20 border-b border-zinc-200/80 bg-white/90 px-4 py-3 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#10131B]/90">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-500/15 text-rose-500">
+        <div className="mx-auto flex max-w-6xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-500">
               <Film className="h-5 w-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-sm font-bold tracking-tight">RONA 미디어 플레이어</h1>
-                <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-500">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h1 className="truncate text-sm font-bold tracking-tight">RONA 미디어 플레이어</h1>
+                <span className="shrink-0 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-500">
                   LibVLC · arm64
                 </span>
                 {settings.koSubtitleEnabled && (
-                  <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-400">
-                    실시간 한글자막 ON
+                  <span className="shrink-0 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-400">
+                    한글 자막 ON
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                비공개 보관함 (.nomedia) · CP949/Shift-JIS 복구 · SenseVoice + TranslateGemma 4B
+              <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                오프라인 보관함 · 실시간 한글 자막
               </p>
             </div>
           </div>
 
-          <nav className="flex items-center gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-900">
+          <nav className="grid w-full grid-cols-3 gap-1 rounded-xl bg-zinc-100 p-1 sm:flex sm:w-auto sm:items-center dark:bg-zinc-900">
             <button
               type="button"
               onClick={() => setActiveTab('library')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
                 activeTab === 'library'
                   ? 'bg-white text-rose-600 shadow-xs dark:bg-zinc-800 dark:text-rose-400'
                   : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
             >
-              <Film className="h-3.5 w-3.5" />
-              보관함 ({items.length})
+              <Film className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">보관함 ({items.length})</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('playlists')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
                 activeTab === 'playlists'
                   ? 'bg-white text-rose-600 shadow-xs dark:bg-zinc-800 dark:text-rose-400'
                   : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
             >
-              <ListMusic className="h-3.5 w-3.5" />
-              재생목록 ({playlists.length})
+              <ListMusic className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">재생목록 ({playlists.length})</span>
             </button>
             <button
               type="button"
@@ -613,14 +613,14 @@ export const App: React.FC = () => {
                   .then((st) => setSubStatus(st))
                   .catch(() => undefined);
               }}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
                 activeTab === 'settings'
                   ? 'bg-white text-rose-600 shadow-xs dark:bg-zinc-800 dark:text-rose-400'
                   : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
             >
-              <Sliders className="h-3.5 w-3.5" />
-              자막 · 엔진 · HUD
+              <Sliders className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">자막 · 설정</span>
             </button>
           </nav>
         </div>
@@ -645,12 +645,12 @@ export const App: React.FC = () => {
                     : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300'
               }`}
             >
-              <span>{banner.text}</span>
+              <span className="min-w-0 flex-1 break-words">{banner.text}</span>
               <button
                 type="button"
                 onClick={() => setBanner(null)}
                 aria-label="알림 닫기"
-                className="rounded p-0.5 opacity-70 hover:opacity-100"
+                className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -665,21 +665,36 @@ export const App: React.FC = () => {
           <div className="flex flex-col gap-4">
             {/* Import & Filter Toolbar */}
             <section className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800/90 dark:bg-[#121621]">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                  <ShieldCheck className="h-4 w-4 text-emerald-500" />
-                  <span>
-                    보관 경로: <code className="rounded bg-zinc-100 px-1.5 py-0.5 dark:bg-zinc-800">{vaultPath}</code>
-                    {legacyVaultPath ? ' (기존 kora_vault 호환 활성)' : ' (갤러리·탐색기 비노출 / PC MTP 전용)'}
-                  </span>
+              <div className="flex flex-col gap-3">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-500" />
+                    <span className="shrink-0 font-medium">보관 경로</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(vaultPath);
+                        toast('보관 경로를 복사했습니다.', 'success');
+                      }}
+                      title={`${vaultPath} (탭하여 복사)`}
+                      className="min-w-0 flex-1 truncate rounded-lg bg-zinc-100 px-2 py-1 text-left font-mono text-[11px] text-zinc-700 transition hover:bg-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700/80"
+                    >
+                      {vaultPath}
+                    </button>
+                  </div>
+                  <p className="pl-6 text-[11px] text-zinc-400 dark:text-zinc-500">
+                    {legacyVaultPath
+                      ? '앱 전용 폴더 · 기존 kora_vault 호환 활성 · 경로를 탭하면 복사됩니다'
+                      : '앱 전용 폴더 · 갤러리 미표시 · 경로를 탭하면 복사됩니다'}
+                  </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <select
                     value={zipCharset}
                     onChange={(e) => setZipCharset(e.target.value)}
-                    aria-label="ZIP 파일명 복구 인코딩"
-                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 text-xs font-medium dark:border-zinc-700 dark:bg-zinc-800/90"
+                    aria-label="ZIP 파일명 인코딩"
+                    className="h-10 w-full min-w-0 truncate rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold dark:border-zinc-700 dark:bg-zinc-800/90"
                   >
                     {ZIP_CHARSETS.map((c) => (
                       <option key={c.value} value={c.value}>
@@ -692,29 +707,30 @@ export const App: React.FC = () => {
                     type="button"
                     disabled={Boolean(busyLabel)}
                     onClick={() => void handleImportZip()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-rose-500 disabled:opacity-50"
+                    className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white shadow-xs hover:bg-rose-500 disabled:opacity-50"
                   >
-                    <FileArchive className="h-3.5 w-3.5" />
-                    비공개 ZIP 가져오기
+                    <FileArchive className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">ZIP 가져오기</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={Boolean(busyLabel)}
                     onClick={() => void handlePickFiles()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:hover:bg-zinc-700"
+                    className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:hover:bg-zinc-700"
                   >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    파일 추가
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">파일 추가</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => void reloadAll()}
                     aria-label="보관함 새로고침"
-                    className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                    className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
                   >
-                    <RefreshCw className="h-4 w-4" />
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">새로고침</span>
                   </button>
                 </div>
               </div>
@@ -726,7 +742,7 @@ export const App: React.FC = () => {
                       ['all', '전체'],
                       ['video', '영상'],
                       ['audio', '보이스팩 · 오디오'],
-                      ['kosrt', '.ko.srt 자막 보유'],
+                      ['kosrt', '한글 자막'],
                     ] as const
                   ).map(([key, label]) => (
                     <button
@@ -764,8 +780,8 @@ export const App: React.FC = () => {
                 <h2 className="mt-3 text-sm font-bold">보관된 미디어가 없습니다</h2>
                 <p className="mt-1 max-w-md px-4 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
                   {platform === 'web'
-                    ? 'Android 앱에서 [비공개 ZIP 가져오기]로 영상·보이스팩 .zip을 추가하면 CP949·Shift-JIS 깨진 파일명을 자동 복구하여 .nomedia 비공개 폴더에 보관합니다.'
-                    : '[비공개 ZIP 가져오기] 또는 [파일 추가] 버튼을 눌러 영상·보이스팩을 보관함에 등록해 보세요.'}
+                    ? 'Android 앱에서 ZIP 가져오기로 영상이나 보이스팩을 추가하면 깨진 파일명을 정리해 보관함에 저장합니다.'
+                    : 'ZIP 가져오기 또는 파일 추가 버튼으로 영상과 보이스팩을 등록해 보세요.'}
                 </p>
               </div>
             ) : (
@@ -885,7 +901,7 @@ export const App: React.FC = () => {
 
                           <button
                             type="button"
-                            title="백그라운드 재생 (상단 알림 컨트롤)"
+                            title="백그라운드 재생"
                             onClick={() =>
                               void handleOpenPlayer({
                                 itemId: item.id,
@@ -919,7 +935,7 @@ export const App: React.FC = () => {
 
                           <button
                             type="button"
-                            title="HTTP Range 스트림 주소"
+                            title="스트림 주소 보기"
                             onClick={() => void handleShowRangeStreamInfo(item, 0)}
                             className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                           >
@@ -928,7 +944,7 @@ export const App: React.FC = () => {
 
                           <button
                             type="button"
-                            title="외부 플레이어로 열기 (FileProvider)"
+                            title="외부 플레이어로 열기"
                             onClick={() => void handleOpenExternalPlayer(item.id, 0)}
                             className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                           >
@@ -1109,8 +1125,8 @@ export const App: React.FC = () => {
               ) : (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-3 dark:border-zinc-800">
-                    <div>
-                      <h3 className="text-base font-bold">{activePlaylist.name}</h3>
+                    <div className="min-w-0">
+                      <h3 className="truncate text-base font-bold">{activePlaylist.name}</h3>
                       <p className="text-xs text-zinc-500">
                         총 {activePlaylist.items.length}개 트랙
                       </p>
@@ -1228,16 +1244,16 @@ export const App: React.FC = () => {
             {/* 1. Real-time Korean Subtitle & sherpa-onnx ASR Card */}
             <section className="flex flex-col gap-4 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-[#121621]">
               <div className="flex items-start justify-between gap-3">
-                <div>
+                <div className="min-w-0">
                   <h2 className="flex items-center gap-2 text-sm font-bold">
-                    <Languages className="h-4 w-4 text-sky-400" />
-                    실시간 한글 자막 파이프라인 (.ko.srt 자동 캐싱)
+                    <Languages className="h-4 w-4 shrink-0 text-sky-400" />
+                    실시간 한글 자막
                   </h2>
                   <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    켜져 있을 때만 재생 위치 +10~15초 선행 오디오(16kHz PCM)를 추출해 음성 인식·번역을 수행합니다.
+                    재생 중 오디오를 미리 분석해 한글 자막을 만들고 파일로 저장합니다.
                   </p>
                 </div>
-                <label className="inline-flex cursor-pointer items-center gap-2">
+                <label className="inline-flex shrink-0 cursor-pointer items-center gap-2">
                   <input
                     type="checkbox"
                     checked={settings.koSubtitleEnabled}
@@ -1255,15 +1271,15 @@ export const App: React.FC = () => {
               {/* SenseVoice-small Status Box */}
               <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3.5 dark:border-zinc-800 dark:bg-zinc-900/70">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-xs font-bold">
-                      <Cpu className="h-3.5 w-3.5 text-sky-400" />
-                      sherpa-onnx · SenseVoice-small (온디바이스 ASR)
+                      <Cpu className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                      <span className="truncate">SenseVoice-small 음성 인식</span>
                     </div>
                     <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
                       {subStatus?.asrReady
-                        ? `준비 완료 (${subStatus.asrModelName})`
-                        : '미설치 — 최초 1회 다운로드(~238MB, int8 양자화) 필요'}
+                        ? `준비 완료 · ${subStatus.asrModelName}`
+                        : '미설치 · 최초 1회 다운로드 필요 (약 238MB)'}
                     </p>
                   </div>
 
@@ -1326,11 +1342,11 @@ export const App: React.FC = () => {
                     }
                     className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
                   >
-                    <option value="auto">자동 감지 (한/일/영/중)</option>
-                    <option value="ja">일본어 (Japanese)</option>
-                    <option value="en">영어 (English)</option>
-                    <option value="zh">중국어 (Chinese)</option>
-                    <option value="ko">한국어 자막 전사</option>
+                    <option value="auto">자동 감지</option>
+                    <option value="ja">일본어</option>
+                    <option value="en">영어</option>
+                    <option value="zh">중국어</option>
+                    <option value="ko">한국어</option>
                   </select>
                 </label>
 
@@ -1357,18 +1373,18 @@ export const App: React.FC = () => {
             <section className="flex flex-col gap-4 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-[#121621]">
               <div>
                 <h2 className="flex items-center gap-2 text-sm font-bold">
-                  <Sparkles className="h-4 w-4 text-rose-400" />
-                  번역 엔진 교체 & Auto-Swap 메모리 보호
+                  <Sparkles className="h-4 w-4 shrink-0 text-rose-400" />
+                  번역 엔진 설정
                 </h2>
                 <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                  자막 ON 시 메인 LLM <code>/slots/0</code> KV 스냅샷을 저장 후 안전 언로드하고, RP 프롬프트·RAG를 차단한 경량 문맥(직전 1~2줄)으로만 호출합니다. 플레이어 종료 시 자동 언로드됩니다.
+                  자막을 켜면 메인 LLM을 잠시 내리고 경량 문맥으로 번역하며, 플레이어를 닫으면 메모리를 해제합니다.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                 <label className="flex flex-col gap-1">
                   <span className="font-semibold text-zinc-600 dark:text-zinc-300">
-                    번역 엔진 선택
+                    번역 엔진
                   </span>
                   <select
                     value={settings.translationEngine}
@@ -1379,16 +1395,16 @@ export const App: React.FC = () => {
                     }
                     className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
                   >
-                    <option value="translategemma">TranslateGemma 4B (기본 Auto-Swap)</option>
-                    <option value="uncensored_gguf">비검열 로컬 GGUF (Auto-Swap)</option>
-                    <option value="remote_api">원격 API (OpenAI 호환)</option>
-                    <option value="aicore">온디바이스 AICore (Gemini Nano)</option>
+                    <option value="translategemma">TranslateGemma 4B (기본)</option>
+                    <option value="uncensored_gguf">로컬 GGUF 모델</option>
+                    <option value="remote_api">원격 API</option>
+                    <option value="aicore">온디바이스 AICore</option>
                   </select>
                 </label>
 
                 <label className="flex flex-col gap-1">
                   <span className="font-semibold text-zinc-600 dark:text-zinc-300">
-                    로컬 GGUF 컨텍스트 (n_ctx 고정)
+                    로컬 번역 컨텍스트
                   </span>
                   <select
                     value={settings.translationContextSize}
@@ -1399,9 +1415,9 @@ export const App: React.FC = () => {
                     }
                     className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
                   >
-                    <option value={512}>512 ctx (초경량 · 최저 RAM)</option>
-                    <option value={768}>768 ctx (권장 · 약 3.5~4GB 예산)</option>
-                    <option value={1024}>1024 ctx (상한)</option>
+                    <option value={512}>512 토큰 · 최소 메모리</option>
+                    <option value={768}>768 토큰 · 권장</option>
+                    <option value={1024}>1024 토큰 · 최대</option>
                   </select>
                 </label>
               </div>
@@ -1412,8 +1428,8 @@ export const App: React.FC = () => {
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold">
                       {settings.translationEngine === 'translategemma'
-                        ? 'TranslateGemma 4B GGUF 모델 (Q4_K_M / Q4_0)'
-                        : '비검열 로컬 GGUF 모델 선택'}
+                        ? 'TranslateGemma 4B 모델'
+                        : '로컬 GGUF 모델'}
                     </span>
                     <button
                       type="button"
@@ -1423,7 +1439,7 @@ export const App: React.FC = () => {
                           hfFilter: 'translategemma',
                         })
                       }
-                      className="text-[11px] font-bold text-rose-500 hover:underline"
+                      className="shrink-0 text-[11px] font-bold text-rose-500 hover:underline"
                     >
                       모델 허브에서 받기 →
                     </button>
@@ -1444,9 +1460,7 @@ export const App: React.FC = () => {
                     }
                     className="w-full rounded-xl border border-zinc-200 bg-white px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-800"
                   >
-                    <option value="">
-                      자동 선택 (rona_vault/llm_models 내 최적 모델)
-                    </option>
+                    <option value="">자동 선택</option>
                     {(subStatus?.ggufCandidates || []).map((m) => (
                       <option key={m.path} value={m.path}>
                         {m.name} ({formatBytes(m.sizeBytes)})
@@ -1502,23 +1516,23 @@ export const App: React.FC = () => {
             {/* 3. Touch Gesture & 60fps HUD Tuning Card */}
             <section className="flex flex-col gap-4 rounded-2xl border border-zinc-200 bg-white p-4 lg:col-span-2 dark:border-zinc-800 dark:bg-[#121621]">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
+                <div className="min-w-0">
                   <h2 className="flex items-center gap-2 text-sm font-bold">
-                    <Sliders className="h-4 w-4 text-emerald-400" />
-                    60fps 터치 제스처 감도 & HUD 설정
+                    <Sliders className="h-4 w-4 shrink-0 text-emerald-400" />
+                    터치 제스처 · 화면 설정
                   </h2>
                   <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                    좌/우 더블탭 누적 탐색, 가로 정밀 시킹 HUD, 좌측 밝기(종료 시 원복), 우측 볼륨, 길게 눌러 배속 재생을 튜닝합니다.
+                    더블탭 이동, 가로 탐색, 밝기·음량 드래그, 길게 눌러 배속 재생을 조절합니다.
                   </p>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => void window.rona.ui.useBuiltinFallback()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  내장 기본 화면으로 폴백
+                  기본 화면으로 전환
                 </button>
               </div>
 
@@ -1532,10 +1546,10 @@ export const App: React.FC = () => {
                     }
                     className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
                   >
-                    <option value={5}>5초 (연속 탭 누적)</option>
-                    <option value={10}>10초 (기본 · 연속 탭 누적)</option>
-                    <option value={15}>15초 (연속 탭 누적)</option>
-                    <option value={30}>30초 (연속 탭 누적)</option>
+                    <option value={5}>5초</option>
+                    <option value={10}>10초 · 기본</option>
+                    <option value={15}>15초</option>
+                    <option value={30}>30초</option>
                   </select>
                 </label>
 
@@ -1549,7 +1563,7 @@ export const App: React.FC = () => {
                     className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
                   >
                     <option value={1.5}>1.5x 배속</option>
-                    <option value={2.0}>2.0x 배속 (기본)</option>
+                    <option value={2.0}>2.0x 배속 · 기본</option>
                     <option value={2.5}>2.5x 배속</option>
                     <option value={3.0}>3.0x 배속</option>
                   </select>
@@ -1574,7 +1588,7 @@ export const App: React.FC = () => {
 
                 <label className="flex flex-col gap-1">
                   <span className="font-semibold">
-                    좌/우 세로 드래그(밝기·음량) 감도: {settings.verticalSensitivity.toFixed(1)}x
+                    세로 드래그 감도: {settings.verticalSensitivity.toFixed(1)}x
                   </span>
                   <input
                     type="range"
@@ -1730,7 +1744,7 @@ export const App: React.FC = () => {
         </p>
         {pendingZipCleanup && (
           <div className="mt-3 space-y-1 rounded-xl bg-zinc-800/90 p-3 text-xs">
-            <p className="font-semibold text-white">{pendingZipCleanup.sourceZipName}</p>
+            <p className="break-all font-semibold text-white">{pendingZipCleanup.sourceZipName}</p>
             <p className="text-zinc-400">
               용량: {formatBytes(pendingZipCleanup.sourceZipSizeBytes || 0)} · 복구 인코딩:{' '}
               {pendingZipCleanup.recoveredCharset}

@@ -802,8 +802,8 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-800/80">
-                <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-col gap-2.5 border-t border-zinc-100 pt-3 dark:border-zinc-800/80 md:flex-row md:items-center md:justify-between">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 md:shrink-0 md:pb-0">
                   {(
                     [
                       ['all', '전체'],
@@ -816,7 +816,7 @@ export const App: React.FC = () => {
                       key={key}
                       type="button"
                       onClick={() => setMediaFilter(key)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                      className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                         mediaFilter === key
                           ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
                           : 'text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
@@ -827,21 +827,21 @@ export const App: React.FC = () => {
                   ))}
                 </div>
 
-                <div className="flex flex-1 items-center gap-2 min-w-0 sm:max-w-md">
+                <div className="flex w-full min-w-0 items-center gap-2 md:max-w-sm md:flex-1">
                   <div className="relative min-w-0 flex-1">
-                    <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-zinc-400" />
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
                     <input
                       type="search"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="제목 또는 파일명 검색…"
-                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 pr-3 pl-8 text-xs focus:border-rose-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900"
+                      className="h-9 w-full min-w-0 rounded-xl border border-zinc-200 bg-zinc-50 pr-3 pl-8 text-xs focus:border-rose-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900"
                     />
                   </div>
                   <button
                     type="button"
                     onClick={() => handleOpenSceneSearch()}
-                    className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-rose-500/15 px-3 text-xs font-semibold text-rose-600 transition hover:bg-rose-500/25 dark:text-rose-300"
+                    className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-rose-500/15 px-3 text-xs font-semibold text-rose-600 transition hover:bg-rose-500/25 dark:text-rose-300"
                   >
                     <Sparkles className="h-3.5 w-3.5 shrink-0" />
                     <span>장면 찾기</span>

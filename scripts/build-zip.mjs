@@ -56,6 +56,11 @@ if (!zipEntries['manifest.json'] || !zipEntries[manifest.entry]) {
 }
 
 fs.mkdirSync(releaseDir, { recursive: true });
+for (const existing of fs.readdirSync(releaseDir)) {
+  if (existing.toLowerCase().endsWith('.zip')) {
+    fs.rmSync(path.join(releaseDir, existing), { force: true });
+  }
+}
 const zipFileName = `${manifest.id}-v${manifest.version}.zip`;
 const outZipPath = path.join(releaseDir, zipFileName);
 const zippedBytes = zipSync(zipEntries, { level: 9 });

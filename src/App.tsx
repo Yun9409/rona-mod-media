@@ -272,10 +272,25 @@ export const App: React.FC = () => {
     return items.filter((it) => {
       if (mediaFilter === 'video' && it.mediaKind !== 'video') return false;
       if (mediaFilter === 'audio' && it.mediaKind !== 'audio') return false;
-      if (mediaFilter === 'kosrt' && !it.hasKoSrt) return false;
+      if (mediaFilter === 'kosrt' && !it.hasKoSrt && !it.hasExternalSubtitle) return false;
       if (!q) return true;
       if (it.title.toLowerCase().includes(q)) return true;
-      return it.tracks?.some((t) => t.fileName.toLowerCase().includes(q));
+      if (
+        it.tracks?.some(
+          (t) =>
+            t.fileName.toLowerCase().includes(q) ||
+            t.relPath.toLowerCase().includes(q)
+        )
+      ) {
+        return true;
+      }
+      return Boolean(
+        it.standaloneSubtitles?.some(
+          (s) =>
+            s.fileName.toLowerCase().includes(q) ||
+            s.relPath.toLowerCase().includes(q)
+        )
+      );
     });
   }, [items, mediaFilter, searchQuery]);
 
@@ -294,10 +309,17 @@ export const App: React.FC = () => {
       if (!res) return;
       const vaultRes = await window.rona.media.listVault();
       setItems(vaultRes.items || []);
+      const mediaTotal = res.mediaCount ?? res.item.trackCount ?? res.extractedCount;
+      const subTotal = res.subtitleCount ?? res.item.subtitleCount ?? 0;
+      const summaryLabel =
+        subTotal > 0
+          ? `미디어 ${mediaTotal}개 · 자막 ${subTotal}개`
+          : `${res.extractedCount}개 파일`;
       if (res.recommendDeleteSourceZip) {
         setPendingZipCleanup(res);
+        toast(`"${res.item.title}" ${summaryLabel} 가져오기 완료`, 'success');
       } else {
-        toast(`"${res.item.title}" (${res.extractedCount}개 파일) 가져오기 완료`, 'success');
+        toast(`"${res.item.title}" ${summaryLabel} 가져오기 완료`, 'success');
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), 'error');
@@ -751,7 +773,7 @@ export const App: React.FC = () => {
                   </div>
                   <p className="pl-6 text-[11px] text-zinc-400 dark:text-zinc-500">
                     {legacyVaultPath
-                      ? '앱 전용 폴더 · 기존 kora_vault 호환 활성 · 경로를 탭하면 복사됩니다'
+                      ? '앱 전용 폴더 · 기존 보관함 연동 활성 · 경로를 탭하면 복사됩니다'
                       : '앱 전용 폴더 · 갤러리 미표시 · 경로를 탭하면 복사됩니다'}
                   </p>
                 </div>
@@ -907,12 +929,17 @@ export const App: React.FC = () => {
                         <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1">
                           {item.vaultOrigin === 'kora_vault' && (
                             <span className="rounded-md bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-bold text-black">
-                              kora_vault 호환
+                              기존 보관함
                             </span>
                           )}
                           {item.trackCount > 1 && (
                             <span className="rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                               {item.trackCount}개 트랙
+                            </span>
+                          )}
+                          {(item.subtitleCount ?? 0) > 0 && (
+                            <span className="rounded-md bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                              자막 {item.subtitleCount}
                             </span>
                           )}
                           {item.width > 0 && item.height > 0 && (
@@ -953,7 +980,8 @@ export const App: React.FC = () => {
                           </h3>
                           <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
                             {item.videoCount > 0 ? `영상 ${item.videoCount}개 ` : ''}
-                            {item.audioCount > 0 ? `오디오 ${item.audioCount}개 ` : ''}·{' '}
+                            {item.audioCount > 0 ? `오디오 ${item.audioCount}개 ` : ''}
+                            {(item.subtitleCount ?? 0) > 0 ? `자막 ${item.subtitleCount}개 ` : ''}·{' '}
                             {formatBytes(item.totalSizeBytes)}
                             {item.resumePositionMs && item.resumePositionMs > 2000
                               ? ` · 이어보기 ${formatMsClock(item.resumePositionMs)}`
@@ -1047,9 +1075,12 @@ export const App: React.FC = () => {
                           </button>
                         </div>
 
-                        {(item.trackCount > 1 || item.hasKoSrt) && (
+                        {(item.trackCount > 1 ||
+                          item.hasKoSrt ||
+                          (item.standaloneSubtitles?.length ?? 0) > 0) && (
                           <div className="flex items-center justify-between border-t border-zinc-100 pt-2 text-[11px] dark:border-zinc-800">
-                            {item.trackCount > 1 ? (
+                            {item.trackCount > 1 ||
+                            (item.standaloneSubtitles?.length ?? 0) > 0 ? (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1062,7 +1093,9 @@ export const App: React.FC = () => {
                                 ) : (
                                   <ChevronDown className="h-3.5 w-3.5" />
                                 )}
-                                개별 트랙 보기 ({item.trackCount})
+                                {item.trackCount > 1
+                                  ? `개별 트랙 보기 · ${item.trackCount}`
+                                  : `단독 자막 보기 · ${item.standaloneSubtitles?.length ?? 0}`}
                               </button>
                             ) : (
                               <span />
@@ -1080,52 +1113,96 @@ export const App: React.FC = () => {
                           </div>
                         )}
 
-                        {isExpanded && item.tracks.length > 0 && (
-                          <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl bg-zinc-50 p-2 dark:bg-zinc-900/90">
-                            {item.tracks.map((tr) => (
-                              <div
-                                key={tr.index}
-                                className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleOpenPlayer({
-                                      itemId: item.id,
-                                      trackIndex: tr.index,
-                                      koSubtitle: settings.koSubtitleEnabled,
-                                    })
-                                  }
-                                  className="min-w-0 flex-1 truncate text-left font-medium"
-                                >
-                                  {tr.index + 1}. {tr.fileName}
-                                </button>
-                                <div className="flex shrink-0 items-center gap-1.5">
-                                  {tr.hasKoSrt && (
-                                    <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-bold text-sky-400">
-                                      SRT
-                                    </span>
-                                  )}
-                                  <span className="font-mono text-[10px] text-zinc-400">
-                                    {formatDuration(tr.durationSec)}
-                                  </span>
-                                  {playlists.length > 0 && (
+                        {isExpanded &&
+                          (item.tracks.length > 0 ||
+                            (item.standaloneSubtitles?.length ?? 0) > 0) && (
+                            <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl bg-zinc-50 p-2 dark:bg-zinc-900/90">
+                              {item.tracks.map((tr) => {
+                                const folderLabel = tr.relPath.includes('/')
+                                  ? tr.relPath.slice(0, tr.relPath.lastIndexOf('/'))
+                                  : '';
+                                return (
+                                  <div
+                                    key={`${tr.index}-${tr.relPath}`}
+                                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+                                  >
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        setPlaylistPickerTarget({ item, track: tr })
+                                        void handleOpenPlayer({
+                                          itemId: item.id,
+                                          trackIndex: tr.index,
+                                          koSubtitle: settings.koSubtitleEnabled,
+                                        })
                                       }
-                                      title="재생목록에 추가"
-                                      className="rounded p-1 hover:bg-zinc-300 dark:hover:bg-zinc-700"
+                                      title={tr.relPath}
+                                      className="min-w-0 flex-1 text-left font-medium"
                                     >
-                                      <Plus className="h-3 w-3" />
+                                      <span className="block truncate">
+                                        {tr.index + 1}. {tr.fileName}
+                                      </span>
+                                      {folderLabel && (
+                                        <span className="block truncate text-[10px] font-normal text-zinc-400">
+                                          {folderLabel}
+                                        </span>
+                                      )}
                                     </button>
-                                  )}
+                                    <div className="flex shrink-0 items-center gap-1.5">
+                                      {tr.hasExternalSubtitle && (
+                                        <span
+                                          title={tr.matchedSubtitlePath || '연결된 자막'}
+                                          className="rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] font-bold text-emerald-500"
+                                        >
+                                          자막
+                                        </span>
+                                      )}
+                                      {tr.hasKoSrt && (
+                                        <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-bold text-sky-400">
+                                          SRT
+                                        </span>
+                                      )}
+                                      <span className="font-mono text-[10px] text-zinc-400">
+                                        {formatDuration(tr.durationSec)}
+                                      </span>
+                                      {playlists.length > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setPlaylistPickerTarget({ item, track: tr })
+                                          }
+                                          title="재생목록에 추가"
+                                          className="rounded p-1 hover:bg-zinc-300 dark:hover:bg-zinc-700"
+                                        >
+                                          <Plus className="h-3 w-3" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                              {(item.standaloneSubtitles?.length ?? 0) > 0 && (
+                                <div className="border-t border-zinc-200/70 pt-1.5 dark:border-zinc-800">
+                                  <p className="px-2 pb-1 text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
+                                    보존된 단독 자막 · {item.standaloneSubtitles?.length}개
+                                  </p>
+                                  {item.standaloneSubtitles?.map((sub) => (
+                                    <div
+                                      key={sub.relPath}
+                                      title={sub.relPath}
+                                      className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] text-zinc-600 dark:text-zinc-300"
+                                    >
+                                      <span className="min-w-0 flex-1 truncate">
+                                        {sub.relPath}
+                                      </span>
+                                      <span className="shrink-0 font-mono text-[10px] text-zinc-400 uppercase">
+                                        {sub.ext}
+                                      </span>
+                                    </div>
+                                  ))}
                                 </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
+                              )}
+                            </div>
+                          )}
                       </div>
                     </article>
                   );

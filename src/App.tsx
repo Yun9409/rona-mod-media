@@ -405,6 +405,24 @@ export const App: React.FC = () => {
     }
   };
 
+  const trackHasExistingSrt = (
+    tr?: { hasKoSrt?: boolean; hasExternalSubtitle?: boolean; matchedSubtitlePath?: string } | null
+  ): boolean => {
+    if (!tr) return false;
+    if (tr.hasKoSrt) return true;
+    const matched = (tr.matchedSubtitlePath || '').trim().toLowerCase();
+    return Boolean(tr.hasExternalSubtitle && matched.endsWith('.srt'));
+  };
+
+  const itemHasExistingSrt = (item: RonaMediaVaultItem, trackIndex?: number): boolean => {
+    if (typeof trackIndex === 'number' && trackIndex >= 0 && trackIndex < item.tracks.length) {
+      return trackHasExistingSrt(item.tracks[trackIndex]);
+    }
+    if (item.hasKoSrt) return true;
+    const targetTrack = item.tracks[item.resumeTrackIndex ?? 0] || item.tracks[0];
+    return trackHasExistingSrt(targetTrack);
+  };
+
   const handleOpenPlayer = async (opts: {
     itemId?: string;
     trackIndex?: number;
@@ -414,7 +432,17 @@ export const App: React.FC = () => {
     koSubtitle?: boolean;
   }) => {
     try {
-      await window.rona.media.openPlayer(opts);
+      let effectiveKoSubtitle = opts.koSubtitle;
+      if (effectiveKoSubtitle && opts.itemId) {
+        const matchedItem = items.find((it) => it.id === opts.itemId);
+        if (matchedItem && itemHasExistingSrt(matchedItem, opts.trackIndex)) {
+          effectiveKoSubtitle = false;
+        }
+      }
+      await window.rona.media.openPlayer({
+        ...opts,
+        koSubtitle: effectiveKoSubtitle,
+      });
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), 'error');
     }

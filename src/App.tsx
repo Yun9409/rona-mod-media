@@ -4,12 +4,14 @@ import {
   ArrowUp,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Cpu,
   Download,
   ExternalLink,
   FileArchive,
   Film,
+  Folder,
   FolderOpen,
   Headphones,
   Languages,
@@ -37,6 +39,7 @@ import type {
   RonaMediaPlaylistItemRef,
   RonaMediaSceneHit,
   RonaMediaSettings,
+  RonaMediaSubtitleBatchStatus,
   RonaMediaSubtitleEngineStatus,
   RonaMediaTrackEntry,
   RonaMediaVaultItem,
@@ -105,6 +108,162 @@ function formatMsClock(ms?: number): string {
   return formatDuration(ms / 1000);
 }
 
+interface MediaFolderTreeNode {
+  key: string;
+  name: string;
+  diskPrefix: string;
+  directTracks: RonaMediaTrackEntry[];
+  children: MediaFolderTreeNode[];
+  totalTrackCount: number;
+  koTrackCount: number;
+  translatableTrackCount: number;
+}
+
+const FOLDER_COLLAPSE_STORAGE_KEY = 'media_folder_collapse_v1';
+
+function extractDirFromRelPath(relPath: string): string {
+  const norm = (relPath || '').replace(/\\/g, '/');
+  const idx = norm.lastIndexOf('/');
+  return idx > 0 ? norm.slice(0, idx) : '';
+}
+
+function computeFallbackWrapper(tracks: RonaMediaTrackEntry[]): string {
+  if (!tracks.length) return '';
+  let candidate = '';
+  for (const tr of tracks) {
+    const norm = (tr.relPath || '').replace(/\\/g, '/');
+    const slash = norm.indexOf('/');
+    if (slash <= 0) return '';
+    const top = norm.slice(0, slash);
+    if (!candidate) candidate = top;
+    else if (candidate !== top) return '';
+  }
+  return candidate;
+}
+
+function stripLeadingWrapper(dirPath: string, wrapper: string): string {
+  if (!dirPath) return '';
+  if (!wrapper) return dirPath;
+  if (dirPath === wrapper) return '';
+  if (dirPath.startsWith(`${wrapper}/`)) return dirPath.slice(wrapper.length + 1);
+  return dirPath;
+}
+
+function isTrackKoreanSubtitle(tr: RonaMediaTrackEntry): boolean {
+  return Boolean(tr.hasKoSrt || tr.subtitleIsKorean);
+}
+
+function isTrackTranslatableSubtitle(tr: RonaMediaTrackEntry): boolean {
+  if (isTrackKoreanSubtitle(tr)) return false;
+  if (tr.hasTranslatableSubtitle) return true;
+  const sub = (tr.matchedSubtitlePath || '').toLowerCase();
+  return (
+    Boolean(tr.hasExternalSubtitle) &&
+    (sub.endsWith('.srt') || sub.endsWith('.vtt') || sub.endsWith('.ass') || sub.endsWith('.ssa'))
+  );
+}
+
+function buildMediaFolderTree(item: RonaMediaVaultItem): {
+  hasSubfolders: boolean;
+  rootTracks: RonaMediaTrackEntry[];
+  children: MediaFolderTreeNode[];
+  allFolderKeys: string[];
+} {
+  const tracks = item.tracks || [];
+  const fallbackWrapper = item.commonWrapperFolder ?? computeFallbackWrapper(tracks);
+  const rootTracks: RonaMediaTrackEntry[] = [];
+  const nodeMap = new Map<string, MediaFolderTreeNode>();
+  const topChildren: MediaFolderTreeNode[] = [];
+  const allFolderKeys: string[] = [];
+
+  const getOrCreateFolder = (
+    displayParts: string[],
+    diskWrapper: string
+  ): MediaFolderTreeNode => {
+    let parentNode: MediaFolderTreeNode | null = null;
+    let currentKey = '';
+    for (let i = 0; i < displayParts.length; i++) {
+      const seg = displayParts[i];
+      currentKey = currentKey ? `${currentKey}/${seg}` : seg;
+      let node = nodeMap.get(currentKey);
+      if (!node) {
+        const diskPrefix = diskWrapper ? `${diskWrapper}/${currentKey}` : currentKey;
+        node = {
+          key: currentKey,
+          name: seg,
+          diskPrefix,
+          directTracks: [],
+          children: [],
+          totalTrackCount: 0,
+          koTrackCount: 0,
+          translatableTrackCount: 0,
+        };
+        nodeMap.set(currentKey, node);
+        allFolderKeys.push(currentKey);
+        if (parentNode) {
+          parentNode.children.push(node);
+        } else {
+          topChildren.push(node);
+        }
+      }
+      parentNode = node;
+    }
+    return parentNode!;
+  };
+
+  for (const tr of tracks) {
+    const diskDir =
+      typeof tr.diskFolderPath === 'string' ? tr.diskFolderPath : extractDirFromRelPath(tr.relPath);
+    const displayDir =
+      typeof tr.folderPath === 'string'
+        ? tr.folderPath
+        : stripLeadingWrapper(diskDir, fallbackWrapper);
+    const parts = displayDir
+      .split('/')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) {
+      rootTracks.push(tr);
+    } else {
+      const inferredWrapper =
+        diskDir.endsWith(displayDir) && diskDir.length > displayDir.length
+          ? diskDir.slice(0, diskDir.length - displayDir.length).replace(/\/+$/, '')
+          : fallbackWrapper;
+      const folderNode = getOrCreateFolder(parts, inferredWrapper);
+      folderNode.directTracks.push(tr);
+    }
+  }
+
+  const computeStats = (node: MediaFolderTreeNode): { total: number; ko: number; translatable: number } => {
+    node.children.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    let total = node.directTracks.length;
+    let ko = node.directTracks.filter(isTrackKoreanSubtitle).length;
+    let translatable = node.directTracks.filter(isTrackTranslatableSubtitle).length;
+    for (const child of node.children) {
+      const st = computeStats(child);
+      total += st.total;
+      ko += st.ko;
+      translatable += st.translatable;
+    }
+    node.totalTrackCount = total;
+    node.koTrackCount = ko;
+    node.translatableTrackCount = translatable;
+    return { total, ko, translatable };
+  };
+
+  topChildren.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  for (const child of topChildren) {
+    computeStats(child);
+  }
+
+  return {
+    hasSubfolders: topChildren.length > 0,
+    rootTracks,
+    children: topChildren,
+    allFolderKeys,
+  };
+}
+
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ModuleTab>('library');
   const [platform, setPlatform] = useState<'android' | 'web'>('android');
@@ -117,6 +276,10 @@ export const App: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [batchSubStatus, setBatchSubStatus] = useState<RonaMediaSubtitleBatchStatus | null>(null);
+  const [batchRetranslateMode, setBatchRetranslateMode] = useState(false);
+  const lastBatchCompletedRef = useRef<number>(0);
 
   // Playlists & Settings & Subtitle Engine State
   const [playlists, setPlaylists] = useState<RonaMediaPlaylist[]>([]);
@@ -209,11 +372,65 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void reloadAll();
+    void window.rona?.storage
+      ?.get<Record<string, boolean>>(FOLDER_COLLAPSE_STORAGE_KEY)
+      .then((saved) => {
+        if (saved && typeof saved === 'object') setCollapsedFolders(saved);
+      })
+      .catch(() => undefined);
+    void window.rona?.media
+      ?.getSubtitleBatchStatus?.()
+      .then((st) => {
+        if (st && (st.active || st.totalTracks > 0)) {
+          setBatchSubStatus(st);
+          lastBatchCompletedRef.current = st.completedTracks || 0;
+        }
+      })
+      .catch(() => undefined);
     const unsubTheme = window.rona?.ui?.onThemeChange?.(() => undefined);
     return () => {
       unsubTheme?.();
     };
   }, [reloadAll]);
+
+  // Poll folder subtitle pre-translation batch status while running
+  useEffect(() => {
+    if (!batchSubStatus?.active) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const st = await window.rona?.media?.getSubtitleBatchStatus?.();
+        if (cancelled || !st) return;
+        setBatchSubStatus(st);
+        const completed = st.completedTracks || 0;
+        if (completed > lastBatchCompletedRef.current || !st.active) {
+          lastBatchCompletedRef.current = completed;
+          const vaultRes = await window.rona?.media?.listVault?.();
+          if (!cancelled && vaultRes?.items) {
+            setItems(vaultRes.items);
+          }
+        }
+        if (!st.active) {
+          if (st.error) {
+            toast(st.error, 'error');
+          } else if (st.cancelled) {
+            toast(st.phase || '자막 사전 번역을 중단했습니다.', 'info');
+          } else if (st.done) {
+            toast(st.phase || '폴더 자막 사전 번역이 완료되었습니다.', 'success');
+          }
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 900);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [batchSubStatus?.active, toast]);
 
   // Poll background playback mini-bar every 2.5s
   useEffect(() => {
@@ -381,6 +598,69 @@ export const App: React.FC = () => {
       const vaultRes = await window.rona.media.listVault();
       setItems(vaultRes.items || []);
       toast(`캐시된 .ko.srt 자막 ${res.deletedCount}개를 초기화했습니다.`, 'info');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const toggleSubfolderAccordion = useCallback((itemId: string, folderKey: string) => {
+    const compositeKey = `${itemId}::${folderKey}`;
+    setCollapsedFolders((prev) => {
+      const next = { ...prev, [compositeKey]: !prev[compositeKey] };
+      void window.rona?.storage?.set(FOLDER_COLLAPSE_STORAGE_KEY, next).catch(() => undefined);
+      return next;
+    });
+  }, []);
+
+  const setAllSubfoldersCollapsed = useCallback(
+    (itemId: string, folderKeys: string[], collapsed: boolean) => {
+      setCollapsedFolders((prev) => {
+        const next = { ...prev };
+        for (const k of folderKeys) {
+          next[`${itemId}::${k}`] = collapsed;
+        }
+        void window.rona?.storage?.set(FOLDER_COLLAPSE_STORAGE_KEY, next).catch(() => undefined);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleStartFolderBatchTranslate = async (
+    item: RonaMediaVaultItem,
+    folderPrefix = '',
+    forceRetranslate = false
+  ) => {
+    if (!window.rona?.media?.startSubtitleBatchTranslate) {
+      toast('현재 앱 버전에서는 폴더 자막 사전 번역을 지원하지 않습니다.', 'warning');
+      return;
+    }
+    try {
+      lastBatchCompletedRef.current = 0;
+      const st = await window.rona.media.startSubtitleBatchTranslate({
+        itemId: item.id,
+        folderPrefix,
+        forceRetranslate,
+      });
+      setBatchSubStatus(st);
+      if (st.ok === false) {
+        toast(st.message || '이미 자막 사전 번역이 진행 중입니다.', 'warning');
+      } else if (!st.active) {
+        toast(st.message || st.phase || '번역할 비한국어 자막이 없습니다.', 'info');
+      } else {
+        const scopeName = folderPrefix ? `${item.title} / ${folderPrefix}` : item.title;
+        toast(`"${scopeName}" 자막 사전 번역 시작 · ${st.totalTracks}개 트랙`, 'info');
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleCancelFolderBatchTranslate = async () => {
+    try {
+      const st = await window.rona?.media?.cancelSubtitleBatchTranslate?.();
+      if (st) setBatchSubStatus(st);
+      toast('자막 사전 번역을 중단하는 중입니다. 완료된 트랙은 그대로 유지됩니다.', 'info');
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -776,6 +1056,77 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {/* Folder Subtitle Pre-Translation Batch Progress Bar */}
+      {batchSubStatus && (batchSubStatus.active || batchSubStatus.totalTracks > 0) && (
+        <div className="mx-auto mt-3 w-full max-w-6xl px-4">
+          <div className="rounded-2xl border border-sky-500/35 bg-sky-500/10 p-3.5 text-xs dark:border-sky-500/30 dark:bg-sky-950/35">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Languages className="h-4 w-4 shrink-0 text-sky-500" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 font-semibold text-sky-700 dark:text-sky-200">
+                    <span className="truncate">
+                      {batchSubStatus.phase || '폴더 자막 사전 번역'}
+                    </span>
+                    <span className="shrink-0 rounded-md bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                      완료 {batchSubStatus.completedTracks} / {batchSubStatus.totalTracks}
+                    </span>
+                    {batchSubStatus.skippedAlreadyKorean > 0 && (
+                      <span className="shrink-0 rounded-md bg-zinc-500/15 px-1.5 py-0.5 text-[10px] text-zinc-600 dark:text-zinc-300">
+                        한글 건너뜀 {batchSubStatus.skippedAlreadyKorean}
+                      </span>
+                    )}
+                    {batchSubStatus.failedTracks > 0 && (
+                      <span className="shrink-0 rounded-md bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-500">
+                        실패 {batchSubStatus.failedTracks}
+                      </span>
+                    )}
+                  </div>
+                  {batchSubStatus.active && batchSubStatus.currentFileName && (
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-600 dark:text-zinc-300">
+                      {batchSubStatus.currentRelPath || batchSubStatus.currentFileName}
+                      {batchSubStatus.currentTrackTotalCues > 0
+                        ? ` · ${batchSubStatus.currentTrackDoneCues}/${batchSubStatus.currentTrackTotalCues}줄`
+                        : ''}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="font-mono text-xs font-bold text-sky-600 tabular-nums dark:text-sky-300">
+                  {batchSubStatus.percent}%
+                </span>
+                {batchSubStatus.active ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelFolderBatchTranslate()}
+                    className="inline-flex h-8 items-center gap-1 rounded-xl bg-rose-600 px-2.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    <span>번역 중단</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setBatchSubStatus(null)}
+                    aria-label="진행 표시 닫기"
+                    className="rounded-lg p-1 text-zinc-500 hover:bg-zinc-500/15"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-sky-500/20">
+              <div
+                className="h-full bg-sky-500 transition-[width] duration-300"
+                style={{ width: `${Math.max(batchSubStatus.active ? 3 : 0, Math.min(100, batchSubStatus.percent))}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Content Area */}
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-4 pb-24">
         {activeTab === 'library' && (
@@ -915,10 +1266,154 @@ export const App: React.FC = () => {
               <div className="media-card-grid">
                 {filteredItems.map((item) => {
                   const isExpanded = expandedItemId === item.id;
+                  const folderTree = buildMediaFolderTree(item);
+                  const translatableCount =
+                    item.translatableTrackCount ??
+                    item.tracks.filter(isTrackTranslatableSubtitle).length;
+                  const koSubCount =
+                    item.koSubtitleTrackCount ??
+                    item.tracks.filter(isTrackKoreanSubtitle).length;
+                  const isItemBatchActive =
+                    Boolean(batchSubStatus?.active && batchSubStatus.itemId === item.id);
                   const resumePct =
                     item.resumePositionMs && item.durationSec > 0
                       ? Math.min(100, Math.round((item.resumePositionMs / (item.durationSec * 1000)) * 100))
                       : 0;
+
+                  const renderTrackRow = (tr: RonaMediaTrackEntry) => {
+                    const isKo = isTrackKoreanSubtitle(tr);
+                    const canPreTranslate = isTrackTranslatableSubtitle(tr);
+                    return (
+                      <div
+                        key={`${tr.index}-${tr.relPath}`}
+                        className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleOpenPlayer({
+                              itemId: item.id,
+                              trackIndex: tr.index,
+                              koSubtitle: settings.koSubtitleEnabled,
+                            })
+                          }
+                          title={tr.relPath}
+                          className="min-w-0 flex-1 text-left font-medium"
+                        >
+                          <span className="block truncate">
+                            {tr.index + 1}. {tr.fileName}
+                          </span>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {isKo ? (
+                            <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-500 dark:text-sky-400">
+                              한국어 자막
+                            </span>
+                          ) : canPreTranslate ? (
+                            <span
+                              title={tr.matchedSubtitlePath || '연결된 외부 자막'}
+                              className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-600 dark:text-emerald-400"
+                            >
+                              번역 대기
+                            </span>
+                          ) : tr.hasExternalSubtitle ? (
+                            <span
+                              title={tr.matchedSubtitlePath || '연결된 자막'}
+                              className="rounded bg-zinc-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-zinc-500 dark:text-zinc-400"
+                            >
+                              외부 자막
+                            </span>
+                          ) : null}
+                          <span className="font-mono text-[10px] text-zinc-400">
+                            {formatDuration(tr.durationSec)}
+                          </span>
+                          {playlists.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPlaylistPickerTarget({ item, track: tr })
+                              }
+                              title="재생목록에 추가"
+                              className="rounded p-1 hover:bg-zinc-300 dark:hover:bg-zinc-700"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  };
+
+                  const renderFolderNode = (node: MediaFolderTreeNode, depth = 0): React.ReactNode => {
+                    const collapsed = Boolean(collapsedFolders[`${item.id}::${node.key}`]);
+                    return (
+                      <div
+                        key={node.key}
+                        style={{ marginLeft: depth > 0 ? 10 : 0 }}
+                        className="rounded-lg border border-zinc-200/70 bg-white/75 dark:border-zinc-800/90 dark:bg-zinc-950/60"
+                      >
+                        <div className="flex items-center justify-between gap-1.5 px-2 py-1.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleSubfolderAccordion(item.id, node.key)}
+                            className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-semibold text-zinc-800 hover:text-rose-500 dark:text-zinc-100"
+                          >
+                            {collapsed ? (
+                              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+                            )}
+                            {collapsed ? (
+                              <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                            ) : (
+                              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                            )}
+                            <span className="min-w-0 truncate">{node.name}</span>
+                            <span className="shrink-0 rounded bg-zinc-200/80 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                              {node.totalTrackCount}
+                            </span>
+                            {node.koTrackCount > 0 && (
+                              <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-600 dark:text-sky-400">
+                                한글 {node.koTrackCount}/{node.totalTrackCount}
+                              </span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(batchSubStatus?.active)}
+                            onClick={() =>
+                              void handleStartFolderBatchTranslate(
+                                item,
+                                node.diskPrefix,
+                                batchRetranslateMode
+                              )
+                            }
+                            title={
+                              batchRetranslateMode
+                                ? `${node.name} 하위 폴더 자막 전체 재번역`
+                                : `${node.name} 하위 폴더 비한국어 자막 일괄 사전 번역`
+                            }
+                            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 text-[10px] font-semibold text-sky-600 hover:bg-sky-500/20 disabled:opacity-40 dark:text-sky-300"
+                          >
+                            <Languages className="h-3 w-3 shrink-0" />
+                            <span>
+                              {batchRetranslateMode
+                                ? '재번역'
+                                : node.translatableTrackCount > 0
+                                  ? `자막 번역 ${node.translatableTrackCount}`
+                                  : '자막 번역'}
+                            </span>
+                          </button>
+                        </div>
+                        {!collapsed && (
+                          <div className="space-y-1 border-t border-zinc-200/60 px-1.5 py-1.5 dark:border-zinc-800/80">
+                            {node.children.map((child) => renderFolderNode(child, depth + 1))}
+                            {node.directTracks.map((tr) => renderTrackRow(tr))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  };
 
                   return (
                     <article
@@ -1034,6 +1529,37 @@ export const App: React.FC = () => {
 
                           <button
                             type="button"
+                            disabled={Boolean(batchSubStatus?.active)}
+                            title={
+                              batchRetranslateMode
+                                ? '폴더 및 모든 하위 폴더 자막 강제 재번역'
+                                : '폴더 및 모든 하위 폴더 비한국어 자막 일괄 사전 번역'
+                            }
+                            onClick={() =>
+                              void handleStartFolderBatchTranslate(item, '', batchRetranslateMode)
+                            }
+                            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold transition disabled:opacity-45 ${
+                              isItemBatchActive
+                                ? 'border-sky-500 bg-sky-500/20 text-sky-600 dark:text-sky-300'
+                                : translatableCount > 0
+                                  ? 'border-sky-500/45 bg-sky-500/12 text-sky-600 hover:bg-sky-500/20 dark:text-sky-300'
+                                  : 'border-zinc-200 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'
+                            }`}
+                          >
+                            <Languages className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              {isItemBatchActive
+                                ? '번역 중'
+                                : batchRetranslateMode
+                                  ? '폴더 재번역'
+                                  : translatableCount > 0
+                                    ? `자막 번역 ${translatableCount}`
+                                    : '자막 번역'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
                             title="장면 찾기"
                             onClick={() => handleOpenSceneSearch(item)}
                             className="rounded-xl border border-zinc-200 p-2 text-rose-500 hover:bg-rose-500/10 dark:border-zinc-700"
@@ -1105,9 +1631,11 @@ export const App: React.FC = () => {
 
                         {(item.trackCount > 1 ||
                           item.hasKoSrt ||
+                          folderTree.hasSubfolders ||
                           (item.standaloneSubtitles?.length ?? 0) > 0) && (
-                          <div className="flex items-center justify-between border-t border-zinc-100 pt-2 text-[11px] dark:border-zinc-800">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-2 text-[11px] dark:border-zinc-800">
                             {item.trackCount > 1 ||
+                            folderTree.hasSubfolders ||
                             (item.standaloneSubtitles?.length ?? 0) > 0 ? (
                               <button
                                 type="button"
@@ -1121,94 +1649,83 @@ export const App: React.FC = () => {
                                 ) : (
                                   <ChevronDown className="h-3.5 w-3.5" />
                                 )}
-                                {item.trackCount > 1
-                                  ? `개별 트랙 보기 · ${item.trackCount}`
-                                  : `단독 자막 보기 · ${item.standaloneSubtitles?.length ?? 0}`}
+                                {folderTree.hasSubfolders
+                                  ? `폴더 트리 · ${folderTree.allFolderKeys.length}개 폴더 · ${item.trackCount}개 트랙`
+                                  : item.trackCount > 1
+                                    ? `개별 트랙 보기 · ${item.trackCount}`
+                                    : `단독 자막 보기 · ${item.standaloneSubtitles?.length ?? 0}`}
                               </button>
                             ) : (
                               <span />
                             )}
 
-                            {item.hasKoSrt && (
-                              <button
-                                type="button"
-                                onClick={() => void handleClearKoSrt(item)}
-                                className="text-sky-600 hover:underline dark:text-sky-400"
-                              >
-                                .ko.srt 캐시 초기화
-                              </button>
-                            )}
+                            <div className="flex items-center gap-2.5">
+                              {koSubCount > 0 && (
+                                <label className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                                  <input
+                                    type="checkbox"
+                                    checked={batchRetranslateMode}
+                                    onChange={(e) => setBatchRetranslateMode(e.target.checked)}
+                                    className="h-3 w-3 rounded accent-sky-500"
+                                  />
+                                  <span>재번역 포함</span>
+                                </label>
+                              )}
+                              {item.hasKoSrt && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleClearKoSrt(item)}
+                                  className="text-sky-600 hover:underline dark:text-sky-400"
+                                >
+                                  .ko.srt 캐시 초기화
+                                </button>
+                              )}
+                            </div>
                           </div>
                         )}
 
                         {isExpanded &&
                           (item.tracks.length > 0 ||
                             (item.standaloneSubtitles?.length ?? 0) > 0) && (
-                            <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl bg-zinc-50 p-2 dark:bg-zinc-900/90">
-                              {item.tracks.map((tr) => {
-                                const folderLabel = tr.relPath.includes('/')
-                                  ? tr.relPath.slice(0, tr.relPath.lastIndexOf('/'))
-                                  : '';
-                                return (
-                                  <div
-                                    key={`${tr.index}-${tr.relPath}`}
-                                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void handleOpenPlayer({
-                                          itemId: item.id,
-                                          trackIndex: tr.index,
-                                          koSubtitle: settings.koSubtitleEnabled,
-                                        })
-                                      }
-                                      title={tr.relPath}
-                                      className="min-w-0 flex-1 text-left font-medium"
-                                    >
-                                      <span className="block truncate">
-                                        {tr.index + 1}. {tr.fileName}
-                                      </span>
-                                      {folderLabel && (
-                                        <span className="block truncate text-[10px] font-normal text-zinc-400">
-                                          {folderLabel}
-                                        </span>
-                                      )}
-                                    </button>
-                                    <div className="flex shrink-0 items-center gap-1.5">
-                                      {tr.hasKoSrt ? (
-                                        <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-400">
-                                          한국어 SRT
-                                        </span>
-                                      ) : tr.hasExternalSubtitle ? (
-                                        <span
-                                          title={tr.matchedSubtitlePath || '연결된 자막'}
-                                          className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-500"
-                                        >
-                                          {tr.matchedSubtitlePath?.toLowerCase().endsWith('.srt')
-                                            ? 'SRT · 번역 가능'
-                                            : '외부 자막'}
-                                        </span>
-                                      ) : null}
-                                      <span className="font-mono text-[10px] text-zinc-400">
-                                        {formatDuration(tr.durationSec)}
-                                      </span>
-                                      {playlists.length > 0 && (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setPlaylistPickerTarget({ item, track: tr })
-                                          }
-                                          title="재생목록에 추가"
-                                          className="rounded p-1 hover:bg-zinc-300 dark:hover:bg-zinc-700"
-                                        >
-                                          <Plus className="h-3 w-3" />
-                                        </button>
-                                      )}
+                            <div className="max-h-80 space-y-1.5 overflow-y-auto rounded-xl bg-zinc-50 p-2 dark:bg-zinc-900/90">
+                              {folderTree.hasSubfolders ? (
+                                <>
+                                  <div className="flex items-center justify-between gap-2 px-1 pb-1 text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                                    <span>
+                                      하위 폴더 {folderTree.allFolderKeys.length}개
+                                      {koSubCount > 0 ? ` · 한국어 자막 ${koSubCount}/${item.trackCount}` : ''}
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setAllSubfoldersCollapsed(item.id, folderTree.allFolderKeys, false)
+                                        }
+                                        className="font-semibold hover:text-rose-500"
+                                      >
+                                        모두 펼치기
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setAllSubfoldersCollapsed(item.id, folderTree.allFolderKeys, true)
+                                        }
+                                        className="font-semibold hover:text-rose-500"
+                                      >
+                                        모두 접기
+                                      </button>
                                     </div>
                                   </div>
-                                );
-                              })}
+                                  {folderTree.rootTracks.length > 0 && (
+                                    <div className="space-y-1 pb-1">
+                                      {folderTree.rootTracks.map((tr) => renderTrackRow(tr))}
+                                    </div>
+                                  )}
+                                  {folderTree.children.map((node) => renderFolderNode(node, 0))}
+                                </>
+                              ) : (
+                                item.tracks.map((tr) => renderTrackRow(tr))
+                              )}
                               {(item.standaloneSubtitles?.length ?? 0) > 0 && (
                                 <div className="border-t border-zinc-200/70 pt-1.5 dark:border-zinc-800">
                                   <p className="px-2 pb-1 text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">

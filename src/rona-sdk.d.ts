@@ -448,6 +448,8 @@ export interface RonaMediaStandaloneSubtitleEntry {
 export interface RonaMediaTrackEntry {
   index: number;
   relPath: string;
+  folderPath?: string;
+  diskFolderPath?: string;
   fileName: string;
   mediaKind: RonaMediaKind;
   mimeType: string;
@@ -456,6 +458,8 @@ export interface RonaMediaTrackEntry {
   width: number;
   height: number;
   hasKoSrt: boolean;
+  subtitleIsKorean?: boolean;
+  hasTranslatableSubtitle?: boolean;
   koSrtPath?: string;
   hasExternalSubtitle?: boolean;
   matchedSubtitlePath?: string;
@@ -485,11 +489,40 @@ export interface RonaMediaVaultItem {
   height: number;
   thumbDataUrl?: string;
   hasKoSrt: boolean;
+  hasSubfolders?: boolean;
+  subfolderCount?: number;
+  translatableTrackCount?: number;
+  koSubtitleTrackCount?: number;
+  commonWrapperFolder?: string;
   resumeTrackIndex?: number;
   resumePositionMs?: number;
   addedAt: number;
   lastPlayedAt?: number;
   tracks: RonaMediaTrackEntry[];
+}
+
+export interface RonaMediaSubtitleBatchStatus {
+  ok?: boolean;
+  started?: boolean;
+  message?: string;
+  active: boolean;
+  cancelled: boolean;
+  done: boolean;
+  error: string;
+  itemId: string;
+  folderPrefix: string;
+  phase: string;
+  engine: string;
+  currentFileName: string;
+  currentRelPath: string;
+  totalTracks: number;
+  completedTracks: number;
+  failedTracks: number;
+  skippedAlreadyKorean: number;
+  skippedNoSubtitle: number;
+  currentTrackDoneCues: number;
+  currentTrackTotalCues: number;
+  percent: number;
 }
 
 export interface RonaMediaImportZipResult {
@@ -1059,6 +1092,13 @@ export interface RonaSdk {
       itemId: string;
       trackIndex?: number;
     }) => Promise<{ ok: boolean; deletedCount: number }>;
+    startSubtitleBatchTranslate?: (opts: {
+      itemId: string;
+      folderPrefix?: string;
+      forceRetranslate?: boolean;
+    }) => Promise<RonaMediaSubtitleBatchStatus>;
+    getSubtitleBatchStatus?: () => Promise<RonaMediaSubtitleBatchStatus>;
+    cancelSubtitleBatchTranslate?: () => Promise<RonaMediaSubtitleBatchStatus>;
     searchScenes?: (opts: {
       itemId?: string;
       trackIndex?: number;

@@ -1,7 +1,7 @@
-// RONA SDK Official TypeScript Declarations (v1.2.0)
+// RONA SDK Official TypeScript Declarations (v1.2.1)
 // Host Bridge Protocol: window.rona (bridgeVersion "1.2.0")
 
-export const RONA_SDK_VERSION = '1.2.0' as const;
+export const RONA_SDK_VERSION = '1.2.1' as const;
 export const RONA_BRIDGE_VERSION = '1.2.0' as const;
 
 export type RonaPermission =
@@ -76,7 +76,7 @@ export interface RonaLlmMessage {
 export interface RonaLlmChatRequest {
   system?: string;
   messages: RonaLlmMessage[];
-  runtime?: 'auto' | 'llama' | 'litert' | 'aicore' | 'api';
+  runtime?: 'auto' | 'llama' | 'litert' | 'aicore' | 'api' | 'server';
   jsonSchema?: Record<string, unknown>;
   signal?: AbortSignal;
 }
@@ -107,7 +107,7 @@ export interface RonaLlmVisionRequest {
   prompt: string;
   images: string[];
   system?: string;
-  runtime?: 'auto' | 'llama' | 'litert' | 'aicore' | 'api';
+  runtime?: 'auto' | 'llama' | 'litert' | 'aicore' | 'api' | 'server';
   signal?: AbortSignal;
 }
 
@@ -183,8 +183,15 @@ export interface RonaSdLastRunLog {
 export interface RonaImageGenerateRequest {
   prompt: string;
   negativePrompt?: string;
-  backend?: 'sd' | 'comfyui' | 'forge' | 'novelai' | 'openrouter' | 'custom_api';
+  backend?: 'sd' | 'server' | 'comfyui' | 'forge' | 'novelai' | 'openrouter' | 'custom_api';
   modelId?: string;
+  /** `server` 백엔드: PC 서버 `GET /api/models` 의 모델 ID */
+  serverModelId?: string;
+  serverVaeId?: string;
+  serverClipLId?: string;
+  serverClipGId?: string;
+  serverT5xxlId?: string;
+  serverLlmEncoderId?: string;
   width?: number;
   height?: number;
   steps?: number;
@@ -193,6 +200,8 @@ export interface RonaImageGenerateRequest {
   sampler?: string;
   scheduler?: string;
   clipSkip?: number;
+  flowShift?: number;
+  distilledGuidance?: number;
   vaeTileSize?: number;
   promptPrefixId?: string;
   promptPrefixText?: string;
@@ -214,6 +223,77 @@ export interface RonaImageGenerateResponse {
   elapsedMs?: number;
 }
 
+export type RonaServerModelCategory =
+  | 'llm'
+  | 'checkpoints'
+  | 'diffusion_models'
+  | 'loras'
+  | 'vae'
+  | 'text_encoders'
+  | 'draft_mtp';
+
+export interface RonaOntologyRecommendedPreset {
+  steps?: number;
+  cfg_scale?: number;
+  cfg_range?: [number, number];
+  sampler?: string;
+  scheduler?: string;
+  flow_shift?: number;
+  distilled_guidance?: number;
+  min_vram_gb?: number;
+}
+
+export interface RonaModelOntologyMatch {
+  domain: string;
+  tier: 'page' | 'snippet';
+  status: 'published' | 'draft';
+  entityClass: 'Architecture' | 'Checkpoint' | 'TextEncoder' | 'Vae' | 'Lora';
+  matched: boolean;
+  architecture?: string;
+  architectureLabel?: string;
+  variant?: 'base' | 'sft';
+  roleTags: string[];
+  requiredAssets?: Array<'Architecture' | 'Checkpoint' | 'TextEncoder' | 'Vae' | 'Lora'>;
+  recommendedPreset?: RonaOntologyRecommendedPreset;
+  isLargeTextEncoder?: boolean;
+  notes?: string;
+}
+
+export interface RonaServerModelItem {
+  id: string;
+  filename: string;
+  displayName: string;
+  category: RonaServerModelCategory;
+  relativePath: string;
+  sizeBytes: number;
+  modifiedAt: number;
+  ontology?: RonaModelOntologyMatch;
+}
+
+export interface RonaServerModelsCatalog {
+  scannedAt: number;
+  counts: Record<string, number>;
+  warnings: string[];
+  ontologyVersion?: string;
+  models: RonaServerModelItem[];
+}
+
+export interface RonaServerStatusSnapshot {
+  ok: boolean;
+  reachable: boolean;
+  baseUrl: string;
+  version?: string;
+  /** IDLE | LLM_LOADING | LLM_READY | LLM_GENERATING | SD_LOADING | SD_GENERATING | UNLOADING */
+  state: string;
+  stateLabel: string;
+  gpu?: { backend: string; deviceName: string; vramTotalMb: number; vramFreeMb: number };
+  cuda?: { source: 'system' | 'bundled' | 'none' | string; path: string; version: string };
+  models?: { counts: Record<string, number> };
+  engine?: { llmRunning: boolean; sdRunning: boolean; llmModelName?: string };
+  ontologyAdviceEnabled?: boolean;
+  error?: string;
+}
+
 export interface RonaImageBackendInfo {
   id: string;
   name: string;
@@ -230,7 +310,7 @@ export interface RonaLoraMetadataEntry {
   displayName?: string;
   notes?: string;
   sourceUrl?: string;
-  updatedAt?: number;
+  updatedAt?: string;
 }
 
 export interface RonaSdModelSummary {
@@ -268,6 +348,8 @@ export interface RonaSdStudioSnapshot {
   scheduler: string;
   seed: number;
   clipSkip?: number;
+  flowShift?: number;
+  distilledGuidance?: number;
   vaeTileSize?: number;
   negativePrompt: string;
   denoisingStrength: number;
@@ -292,6 +374,44 @@ export interface RonaSdStudioSnapshot {
   hexagonDevices?: string;
   detectedHtpDevices?: string[];
   hasHexagon?: boolean;
+  /** `server` 백엔드 전용 필드 */
+  serverBaseUrl?: string;
+  serverSelectedModelId?: string;
+  serverSelectedVaeId?: string;
+  serverSelectedClipLId?: string;
+  serverSelectedClipGId?: string;
+  serverSelectedT5xxlId?: string;
+  serverSelectedLlmEncoderId?: string;
+  serverSelectedLoras?: RonaLoraInput[];
+  serverModels?: RonaServerModelsCatalog;
+  serverStatus?: RonaServerStatusSnapshot;
+  ontologyAdviceEnabled?: boolean;
+  activeGeneration?: RonaBridgeImageGenerationSnapshot | null;
+}
+
+export interface RonaBridgeImageGenerationSnapshot {
+  jobId: string;
+  packId: string;
+  requestId: string;
+  active: boolean;
+  cancelling: boolean;
+  label: string;
+  prompt: string;
+  backend: string;
+  modelName: string;
+  startedAt: number;
+  finishedAt: number | null;
+  progress: Record<string, unknown> | null;
+  result: {
+    dataUrl: string;
+    seed: number;
+    model: string;
+    backend: string;
+    elapsedMs: number;
+    galleryItemId?: string;
+    timingSummary?: string;
+  } | null;
+  error: string | null;
 }
 
 export interface RonaEmbeddingStatus {
@@ -491,6 +611,10 @@ export interface RonaGalleryItem {
 
 export interface RonaGallerySaveInput {
   dataUrl: string;
+  mediaType?: 'image' | 'video';
+  nativePath?: string;
+  mimeType?: string;
+  fileName?: string;
   prompt?: string;
   negativePrompt?: string;
   model?: string;
@@ -615,7 +739,8 @@ export type RonaNavigationTarget =
   | 'presets'
   | 'agents'
   | 'group'
-  | 'webui';
+  | 'webui'
+  | 'media';
 
 export type RonaLocaleCharset = 'MS932' | 'GBK' | 'Big5' | 'EUC-KR' | 'UTF-8';
 
@@ -702,6 +827,7 @@ export interface RonaSdk {
   images: {
     generate: (req: RonaImageGenerateRequest) => Promise<RonaImageGenerateResponse>;
     cancel: () => Promise<void>;
+    getGenerationState?: () => Promise<RonaBridgeImageGenerationSnapshot | null>;
     listBackends: () => Promise<RonaImageBackendInfo[]>;
     getStudioState: () => Promise<RonaSdStudioSnapshot>;
     updateStudioState: (patch: Record<string, unknown>) => Promise<RonaSdStudioSnapshot>;
@@ -785,7 +911,16 @@ export interface RonaSdk {
     stopSdEngine: () => Promise<void>;
     getSdLogs?: (opts?: { includeLogs?: boolean; maxLogLines?: number }) => Promise<RonaSdLogsSnapshot>;
     readLastSdLog?: () => Promise<RonaSdLastRunLog>;
-    openModelHub: (ctx?: { tab?: string; mode?: string; hfFilter?: string }) => Promise<void>;
+    openModelHub: (ctx?: {
+      tab?: string;
+      mode?: string;
+      hfFilter?: string;
+      query?: string;
+    }) => Promise<void>;
+    /** PC 서버(`server`) 모델 목록. `rescan` 이 true 면 폴더를 다시 읽습니다. */
+    listServerModels?: (opts?: { rescan?: boolean }) => Promise<RonaServerModelsCatalog>;
+    getServerStatus?: () => Promise<RonaServerStatusSnapshot>;
+    unloadServerEngine?: () => Promise<{ ok: boolean }>;
   };
   fs: {
     pickAndPreviewMojibake: (opts: { sourceCharset: string }) => Promise<RonaMojibakeRepairResult>;

@@ -1176,19 +1176,20 @@ export const App: React.FC = () => {
                                       )}
                                     </button>
                                     <div className="flex shrink-0 items-center gap-1.5">
-                                      {tr.hasExternalSubtitle && (
+                                      {tr.hasKoSrt ? (
+                                        <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-400">
+                                          한국어 SRT
+                                        </span>
+                                      ) : tr.hasExternalSubtitle ? (
                                         <span
                                           title={tr.matchedSubtitlePath || '연결된 자막'}
-                                          className="rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] font-bold text-emerald-500"
+                                          className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-500"
                                         >
-                                          자막
+                                          {tr.matchedSubtitlePath?.toLowerCase().endsWith('.srt')
+                                            ? 'SRT · 번역 가능'
+                                            : '외부 자막'}
                                         </span>
-                                      )}
-                                      {tr.hasKoSrt && (
-                                        <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-bold text-sky-400">
-                                          SRT
-                                        </span>
-                                      )}
+                                      ) : null}
                                       <span className="font-mono text-[10px] text-zinc-400">
                                         {formatDuration(tr.durationSec)}
                                       </span>
@@ -1441,7 +1442,7 @@ export const App: React.FC = () => {
                     실시간 한글 자막
                   </h2>
                   <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    재생 중 오디오를 미리 분석해 한글 자막을 만들고 파일로 저장합니다.
+                    이미 연결된 .srt 자막이 있으면 음성 추출 없이 바로 표시하며, 비한국어 .srt는 플레이어에서 텍스트만 번역해 .ko.srt로 저장할 수 있습니다.
                   </p>
                 </div>
                 <label className="inline-flex shrink-0 cursor-pointer items-center gap-2">
@@ -1568,7 +1569,7 @@ export const App: React.FC = () => {
                   번역 엔진 설정
                 </h2>
                 <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                  자막을 켜면 메인 LLM을 잠시 내리고 경량 문맥으로 번역하며, 플레이어를 닫으면 메모리를 해제합니다.
+                  실시간 자막 및 비한국어 .srt 한국어 번역에 아래 번역 엔진을 공용으로 사용하며, 작업 후 메모리를 정리합니다.
                 </p>
               </div>
 
@@ -1586,7 +1587,7 @@ export const App: React.FC = () => {
                     }
                     className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
                   >
-                    <option value="translategemma">TranslateGemma 4B (기본)</option>
+                    <option value="translategemma">TranslateGemma 4B · 기본</option>
                     <option value="uncensored_gguf">로컬 GGUF 모델</option>
                     <option value="remote_api">원격 API</option>
                     <option value="aicore">온디바이스 AICore</option>

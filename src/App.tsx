@@ -48,6 +48,7 @@ import type {
   RonaMediaPlaylistItemRef,
   RonaMediaSceneHit,
   RonaMediaSettings,
+  RonaMediaStandaloneSubtitleEntry,
   RonaMediaSubtitleBatchStatus,
   RonaMediaSubtitleEngineStatus,
   RonaMediaTextFileResult,
@@ -136,9 +137,11 @@ interface MediaFolderTreeNode {
   diskPrefix: string;
   directTracks: RonaMediaTrackEntry[];
   directAttachments: RonaMediaAttachmentEntry[];
+  directStandaloneSubtitles: RonaMediaStandaloneSubtitleEntry[];
   children: MediaFolderTreeNode[];
   totalTrackCount: number;
   totalAttachmentCount: number;
+  totalStandaloneSubtitleCount: number;
   totalEntryCount: number;
   koTrackCount: number;
   translatableTrackCount: number;
@@ -189,6 +192,37 @@ function isTrackTranslatableSubtitle(tr: RonaMediaTrackEntry): boolean {
   return Boolean(tr.hasExternalSubtitle && hasSupportedSubtitleExt(tr.matchedSubtitlePath));
 }
 
+function getTrackSubtitleRelPath(
+  item: RonaMediaVaultItem,
+  tr: RonaMediaTrackEntry
+): string | null {
+  const isKoSubRel = (p?: string) =>
+    Boolean(p && /\.(ko|kr|kor|korean|ko-kr|ko_kr)(?:\.[a-z0-9]+)?\.[^./\\]+$/i.test(p));
+  if (tr.hasKoSrt) {
+    const koFromList = tr.subtitles?.find((s) => isKoSubRel(s));
+    if (koFromList) return koFromList;
+    if (tr.matchedSubtitlePath && isKoSubRel(tr.matchedSubtitlePath)) {
+      return tr.matchedSubtitlePath;
+    }
+    if (tr.koSrtPath && item.folderPath) {
+      const normRoot = item.folderPath.replace(/\\/g, '/').replace(/\/+$/, '');
+      const normKo = tr.koSrtPath.replace(/\\/g, '/');
+      if (normKo.startsWith(`${normRoot}/`)) {
+        return normKo.slice(normRoot.length + 1);
+      }
+    }
+    if (tr.relPath) {
+      const dot = tr.relPath.lastIndexOf('.');
+      const slash = tr.relPath.lastIndexOf('/');
+      const stem = dot > slash ? tr.relPath.slice(0, dot) : tr.relPath;
+      return `${stem}.ko.srt`;
+    }
+  }
+  if (tr.matchedSubtitlePath) return tr.matchedSubtitlePath;
+  if (tr.subtitles && tr.subtitles.length > 0) return tr.subtitles[0];
+  return null;
+}
+
 function buildMediaFolderTree(
   item: RonaMediaVaultItem,
   filter: MediaFilter = 'all'
@@ -196,11 +230,13 @@ function buildMediaFolderTree(
   hasSubfolders: boolean;
   rootTracks: RonaMediaTrackEntry[];
   rootAttachments: RonaMediaAttachmentEntry[];
+  rootStandaloneSubtitles: RonaMediaStandaloneSubtitleEntry[];
   children: MediaFolderTreeNode[];
   allFolderKeys: string[];
 } {
   const allTracks = item.tracks || [];
   const allAttachments = item.attachments || [];
+  const allStandaloneSubs = item.standaloneSubtitles || [];
   const tracks = allTracks.filter((tr) => {
     if (filter === 'video') return tr.mediaKind === 'video';
     if (filter === 'audio') return tr.mediaKind === 'audio';
@@ -209,14 +245,18 @@ function buildMediaFolderTree(
     return true;
   });
   const attachments = filter === 'all' || filter === 'docs' ? allAttachments : [];
+  const standaloneSubs =
+    filter === 'all' || filter === 'docs' || filter === 'kosrt' ? allStandaloneSubs : [];
   const fallbackWrapper =
     item.commonWrapperFolder ??
     computeFallbackWrapper([
       ...allTracks.map((t) => t.relPath),
       ...allAttachments.map((a) => a.relPath),
+      ...allStandaloneSubs.map((s) => s.relPath),
     ]);
   const rootTracks: RonaMediaTrackEntry[] = [];
   const rootAttachments: RonaMediaAttachmentEntry[] = [];
+  const rootStandaloneSubtitles: RonaMediaStandaloneSubtitleEntry[] = [];
   const nodeMap = new Map<string, MediaFolderTreeNode>();
   const topChildren: MediaFolderTreeNode[] = [];
   const allFolderKeys: string[] = [];
@@ -239,9 +279,11 @@ function buildMediaFolderTree(
           diskPrefix,
           directTracks: [],
           directAttachments: [],
+          directStandaloneSubtitles: [],
           children: [],
           totalTrackCount: 0,
           totalAttachmentCount: 0,
+          totalStandaloneSubtitleCount: 0,
           totalEntryCount: 0,
           koTrackCount: 0,
           translatableTrackCount: 0,
@@ -307,27 +349,55 @@ function buildMediaFolderTree(
     }
   }
 
+  for (const sub of standaloneSubs) {
+    const diskDir =
+      typeof sub.diskFolderPath === 'string'
+        ? sub.diskFolderPath
+        : extractDirFromRelPath(sub.relPath);
+    const displayDir =
+      typeof sub.folderPath === 'string'
+        ? sub.folderPath
+        : stripLeadingWrapper(diskDir, fallbackWrapper);
+    const parts = displayDir
+      .split('/')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) {
+      rootStandaloneSubtitles.push(sub);
+    } else {
+      const inferredWrapper =
+        diskDir.endsWith(displayDir) && diskDir.length > displayDir.length
+          ? diskDir.slice(0, diskDir.length - displayDir.length).replace(/\/+$/, '')
+          : fallbackWrapper;
+      const folderNode = getOrCreateFolder(parts, inferredWrapper);
+      folderNode.directStandaloneSubtitles.push(sub);
+    }
+  }
+
   const computeStats = (
     node: MediaFolderTreeNode
-  ): { tracks: number; attachments: number; ko: number; translatable: number } => {
+  ): { tracks: number; attachments: number; standaloneSubs: number; ko: number; translatable: number } => {
     node.children.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     let trTotal = node.directTracks.length;
     let attTotal = node.directAttachments.length;
+    let subTotal = node.directStandaloneSubtitles.length;
     let ko = node.directTracks.filter(isTrackKoreanSubtitle).length;
     let translatable = node.directTracks.filter(isTrackTranslatableSubtitle).length;
     for (const child of node.children) {
       const st = computeStats(child);
       trTotal += st.tracks;
       attTotal += st.attachments;
+      subTotal += st.standaloneSubs;
       ko += st.ko;
       translatable += st.translatable;
     }
     node.totalTrackCount = trTotal;
     node.totalAttachmentCount = attTotal;
-    node.totalEntryCount = trTotal + attTotal;
+    node.totalStandaloneSubtitleCount = subTotal;
+    node.totalEntryCount = trTotal + attTotal + subTotal;
     node.koTrackCount = ko;
     node.translatableTrackCount = translatable;
-    return { tracks: trTotal, attachments: attTotal, ko, translatable };
+    return { tracks: trTotal, attachments: attTotal, standaloneSubs: subTotal, ko, translatable };
   };
 
   topChildren.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -339,6 +409,7 @@ function buildMediaFolderTree(
     hasSubfolders: topChildren.length > 0,
     rootTracks,
     rootAttachments,
+    rootStandaloneSubtitles,
     children: topChildren,
     allFolderKeys,
   };
@@ -668,9 +739,10 @@ export const App: React.FC = () => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((it) => {
       const attTotal = it.attachmentCount ?? it.attachments?.length ?? 0;
+      const standaloneTotal = it.standaloneSubtitleCount ?? it.standaloneSubtitles?.length ?? 0;
       if (mediaFilter === 'video' && it.videoCount <= 0) return false;
       if (mediaFilter === 'audio' && it.audioCount <= 0) return false;
-      if (mediaFilter === 'docs' && attTotal <= 0) return false;
+      if (mediaFilter === 'docs' && attTotal <= 0 && standaloneTotal <= 0) return false;
       if (mediaFilter === 'kosrt' && !it.hasKoSrt && !it.hasExternalSubtitle) return false;
       if (!q) return true;
       if (it.title.toLowerCase().includes(q)) return true;
@@ -744,7 +816,7 @@ export const App: React.FC = () => {
       if (!res) return;
       const vaultRes = await window.rona.media.listVault();
       setItems(vaultRes.items || []);
-      toast(`"${res.item.title}" (${res.importedCount}개 파일) 추가 완료`, 'success');
+      toast(`"${res.item.title}" ${res.importedCount}개 파일 추가 완료`, 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -768,7 +840,7 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteVaultItem = async (item: RonaMediaVaultItem) => {
-    if (!window.confirm(`"${item.title}" 보관함 항목(생성된 .ko.srt 자막 포함)을 삭제하시겠습니까?`)) {
+    if (!window.confirm(`"${item.title}" 보관함 항목과 생성된 .ko.srt 자막을 삭제하시겠습니까?`)) {
       return;
     }
     try {
@@ -1386,7 +1458,7 @@ export const App: React.FC = () => {
   };
 
   const handleDeletePlaylist = async (pl: RonaMediaPlaylist) => {
-    if (!window.confirm(`"${pl.name}" 재생목록을 삭제하시겠습니까? (보관함 원본 파일은 유지됩니다)`)) {
+    if (!window.confirm(`"${pl.name}" 재생목록을 삭제하시겠습니까? 보관함 원본 파일은 유지됩니다.`)) {
       return;
     }
     const next = playlists.filter((p) => p.id !== pl.id);
@@ -1456,30 +1528,36 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          <nav className="grid w-full grid-cols-3 gap-1 rounded-xl bg-zinc-100 p-1 sm:flex sm:w-auto sm:items-center dark:bg-zinc-900">
+          <nav className="grid w-full grid-cols-3 gap-1 rounded-xl bg-zinc-100 p-1 sm:inline-grid sm:w-auto sm:grid-cols-3 dark:bg-zinc-900">
             <button
               type="button"
               onClick={() => setActiveTab('library')}
-              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
+              className={`inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
                 activeTab === 'library'
                   ? 'bg-white text-rose-600 shadow-xs dark:bg-zinc-800 dark:text-rose-400'
                   : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
             >
               <Film className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">보관함 ({items.length})</span>
+              <span className="truncate">보관함</span>
+              <span className="shrink-0 font-mono text-[10px] opacity-75 tabular-nums">
+                {items.length}
+              </span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('playlists')}
-              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
+              className={`inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
                 activeTab === 'playlists'
                   ? 'bg-white text-rose-600 shadow-xs dark:bg-zinc-800 dark:text-rose-400'
                   : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
             >
               <ListMusic className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">재생목록 ({playlists.length})</span>
+              <span className="truncate">재생목록</span>
+              <span className="shrink-0 font-mono text-[10px] opacity-75 tabular-nums">
+                {playlists.length}
+              </span>
             </button>
             <button
               type="button"
@@ -1490,7 +1568,7 @@ export const App: React.FC = () => {
                   .then((st) => setSubStatus(st))
                   .catch(() => undefined);
               }}
-              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
+              className={`inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
                 activeTab === 'settings'
                   ? 'bg-white text-rose-600 shadow-xs dark:bg-zinc-800 dark:text-rose-400'
                   : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
@@ -1624,7 +1702,7 @@ export const App: React.FC = () => {
                         void navigator.clipboard?.writeText(vaultPath);
                         toast('보관 경로를 복사했습니다.', 'success');
                       }}
-                      title={`${vaultPath} (탭하여 복사)`}
+                      title={`${vaultPath} · 탭하여 복사`}
                       className="min-w-0 flex-1 truncate rounded-lg bg-zinc-100 px-2 py-1 text-left font-mono text-[11px] text-zinc-700 transition hover:bg-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700/80"
                     >
                       {vaultPath}
@@ -1637,7 +1715,7 @@ export const App: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <select
                     value={zipCharset}
                     onChange={(e) => setZipCharset(e.target.value)}
@@ -1655,7 +1733,7 @@ export const App: React.FC = () => {
                     type="button"
                     disabled={Boolean(busyLabel)}
                     onClick={() => void handleImportZip()}
-                    className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white shadow-xs hover:bg-rose-500 disabled:opacity-50"
+                    className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white shadow-xs transition hover:bg-rose-500 disabled:opacity-50"
                   >
                     <FileArchive className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">ZIP 가져오기</span>
@@ -1665,7 +1743,7 @@ export const App: React.FC = () => {
                     type="button"
                     disabled={Boolean(busyLabel)}
                     onClick={() => void handlePickFiles()}
-                    className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:hover:bg-zinc-700"
+                    className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:hover:bg-zinc-700"
                   >
                     <FolderOpen className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">파일 추가</span>
@@ -1675,7 +1753,7 @@ export const App: React.FC = () => {
                     type="button"
                     onClick={() => void reloadAll()}
                     aria-label="보관함 새로고침"
-                    className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+                    className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
                   >
                     <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">새로고침</span>
@@ -1684,7 +1762,7 @@ export const App: React.FC = () => {
               </div>
 
               <div className="flex flex-col gap-2.5 border-t border-zinc-100 pt-3 dark:border-zinc-800/80 md:flex-row md:items-center md:justify-between">
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 md:shrink-0 md:pb-0">
+                <div className="flex items-center gap-1.5 overflow-x-auto md:shrink-0">
                   {(
                     [
                       ['all', '전체'],
@@ -1698,7 +1776,7 @@ export const App: React.FC = () => {
                       key={key}
                       type="button"
                       onClick={() => setMediaFilter(key)}
-                      className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                      className={`inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
                         mediaFilter === key
                           ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
                           : 'text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
@@ -1749,6 +1827,7 @@ export const App: React.FC = () => {
                   const isExpanded = expandedItemId === item.id;
                   const folderTree = buildMediaFolderTree(item, mediaFilter);
                   const attachmentCount = item.attachmentCount ?? item.attachments?.length ?? 0;
+                  const standaloneSubCount = item.standaloneSubtitles?.length ?? 0;
                   const imageCount = item.imageCount ?? 0;
                   const docCount = item.documentCount ?? 0;
                   const archiveCount = item.archiveCount ?? 0;
@@ -1771,7 +1850,7 @@ export const App: React.FC = () => {
                     return (
                       <div
                         key={`att-${att.relPath}`}
-                        className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+                        className="flex min-h-8 items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
                       >
                         <button
                           type="button"
@@ -1794,10 +1873,10 @@ export const App: React.FC = () => {
                           <span className="min-w-0 truncate">{att.fileName}</span>
                         </button>
                         <div className="flex shrink-0 items-center gap-1.5">
-                          <span className="rounded bg-zinc-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-zinc-600 dark:text-zinc-300">
+                          <span className="inline-flex h-5 items-center rounded bg-zinc-500/15 px-1.5 font-mono text-[9.5px] font-bold text-zinc-600 dark:text-zinc-300">
                             {extLabel}
                           </span>
-                          <span className="font-mono text-[10px] text-zinc-400">
+                          <span className="font-mono text-[10.5px] text-zinc-400 tabular-nums">
                             {formatBytes(att.sizeBytes)}
                           </span>
                           {att.kind === 'archive' ? (
@@ -1805,12 +1884,12 @@ export const App: React.FC = () => {
                               type="button"
                               disabled={Boolean(extractingZipKey)}
                               onClick={() => void handleExtractNestedZip(item, att)}
-                              className="inline-flex h-6 items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 text-[10px] font-semibold text-sky-600 hover:bg-sky-500/20 disabled:opacity-45 dark:text-sky-300"
+                              className="inline-flex h-6 items-center justify-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 text-[10px] font-semibold text-sky-600 transition hover:bg-sky-500/20 disabled:opacity-45 dark:text-sky-300"
                             >
                               {isExtracting ? (
-                                <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                                <RefreshCw className="h-2.5 w-2.5 shrink-0 animate-spin" />
                               ) : (
-                                <FileArchive className="h-2.5 w-2.5" />
+                                <FileArchive className="h-2.5 w-2.5 shrink-0" />
                               )}
                               <span>{isExtracting ? '해제 중' : '압축 해제'}</span>
                             </button>
@@ -1819,9 +1898,9 @@ export const App: React.FC = () => {
                               type="button"
                               onClick={() => void handleOpenExternalPlayer(item.id, 0, att.relPath)}
                               title="외부 앱으로 열기"
-                              className="inline-flex h-6 items-center gap-1 rounded-md border border-zinc-300 bg-zinc-100 px-2 text-[10px] font-semibold text-zinc-600 hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                              className="inline-flex h-6 items-center justify-center gap-1 rounded-md border border-zinc-300 bg-zinc-100 px-2 text-[10px] font-semibold text-zinc-600 transition hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
                             >
-                              <ExternalLink className="h-2.5 w-2.5" />
+                              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
                               <span>외부 앱</span>
                             </button>
                           ) : null}
@@ -1830,13 +1909,59 @@ export const App: React.FC = () => {
                     );
                   };
 
+                  const renderStandaloneSubtitleRow = (sub: RonaMediaStandaloneSubtitleEntry) => {
+                    const extLabel = (sub.ext || 'SUB').toUpperCase();
+                    return (
+                      <div
+                        key={`sub-${sub.relPath}`}
+                        className="flex min-h-8 items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void loadTextAttachment(item.id, sub.relPath, sub.fileName, 'auto')
+                          }
+                          title={`${sub.relPath} 대본 열람`}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium"
+                        >
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-teal-500" />
+                          <span className="min-w-0 truncate">{sub.fileName}</span>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void loadTextAttachment(item.id, sub.relPath, sub.fileName, 'auto')
+                            }
+                            className="inline-flex h-6 items-center justify-center rounded-md border border-teal-500/35 bg-teal-500/10 px-1.5 text-[10px] font-bold text-teal-600 transition hover:bg-teal-500/20 dark:text-teal-300"
+                          >
+                            대본 보기
+                          </button>
+                          <span className="inline-flex h-5 items-center rounded bg-zinc-500/15 px-1.5 font-mono text-[9.5px] font-bold text-zinc-600 dark:text-zinc-300">
+                            {extLabel}
+                          </span>
+                          <span className="font-mono text-[10.5px] text-zinc-400 tabular-nums">
+                            {formatBytes(sub.sizeBytes)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  };
+
                   const renderTrackRow = (tr: RonaMediaTrackEntry) => {
                     const isKo = isTrackKoreanSubtitle(tr);
                     const canPreTranslate = isTrackTranslatableSubtitle(tr);
+                    const subRelPath = getTrackSubtitleRelPath(item, tr);
+                    const openTrackSubtitle = (e: React.MouseEvent) => {
+                      e.stopPropagation();
+                      if (!subRelPath) return;
+                      const subFileName = subRelPath.split('/').pop() || subRelPath;
+                      void loadTextAttachment(item.id, subRelPath, subFileName, 'auto');
+                    };
                     return (
                       <div
                         key={`${tr.index}-${tr.relPath}`}
-                        className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+                        className="flex min-h-8 items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
                       >
                         <button
                           type="button"
@@ -1848,33 +1973,68 @@ export const App: React.FC = () => {
                             })
                           }
                           title={tr.relPath}
-                          className="min-w-0 flex-1 text-left font-medium"
+                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium"
                         >
-                          <span className="block truncate">
-                            {tr.index + 1}. {tr.fileName}
+                          {tr.mediaKind === 'audio' ? (
+                            <Headphones className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                          ) : (
+                            <Film className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+                          )}
+                          <span className="min-w-0 truncate">
+                            <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                              {tr.index + 1}.
+                            </span>{' '}
+                            {tr.fileName}
                           </span>
                         </button>
                         <div className="flex shrink-0 items-center gap-1.5">
                           {isKo ? (
-                            <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-500 dark:text-sky-400">
-                              한국어 자막
-                            </span>
+                            subRelPath ? (
+                              <button
+                                type="button"
+                                onClick={openTrackSubtitle}
+                                title={`${subRelPath} 대본 열람`}
+                                className="inline-flex h-6 items-center justify-center rounded-md bg-sky-500/20 px-1.5 text-[10px] font-bold text-sky-600 transition hover:bg-sky-500/30 dark:text-sky-400"
+                              >
+                                한국어 자막
+                              </button>
+                            ) : (
+                              <span className="inline-flex h-5 items-center rounded bg-sky-500/20 px-1.5 text-[9.5px] font-bold text-sky-600 dark:text-sky-400">
+                                한국어 자막
+                              </span>
+                            )
                           ) : canPreTranslate ? (
-                            <span
-                              title={tr.matchedSubtitlePath || '연결된 외부 자막'}
-                              className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-600 dark:text-emerald-400"
-                            >
-                              번역 대기
-                            </span>
+                            subRelPath ? (
+                              <button
+                                type="button"
+                                onClick={openTrackSubtitle}
+                                title={`${subRelPath} 대본 열람`}
+                                className="inline-flex h-6 items-center justify-center rounded-md bg-emerald-500/20 px-1.5 text-[10px] font-bold text-emerald-600 transition hover:bg-emerald-500/30 dark:text-emerald-400"
+                              >
+                                번역 대기
+                              </button>
+                            ) : (
+                              <span className="inline-flex h-5 items-center rounded bg-emerald-500/20 px-1.5 text-[9.5px] font-bold text-emerald-600 dark:text-emerald-400">
+                                번역 대기
+                              </span>
+                            )
                           ) : tr.hasExternalSubtitle ? (
-                            <span
-                              title={tr.matchedSubtitlePath || '연결된 자막'}
-                              className="rounded bg-zinc-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-zinc-500 dark:text-zinc-400"
-                            >
-                              외부 자막
-                            </span>
+                            subRelPath ? (
+                              <button
+                                type="button"
+                                onClick={openTrackSubtitle}
+                                title={`${subRelPath} 대본 열람`}
+                                className="inline-flex h-6 items-center justify-center rounded-md bg-zinc-500/15 px-1.5 text-[10px] font-semibold text-zinc-600 transition hover:bg-zinc-500/25 dark:text-zinc-300"
+                              >
+                                외부 자막
+                              </button>
+                            ) : (
+                              <span className="inline-flex h-5 items-center rounded bg-zinc-500/15 px-1.5 text-[9.5px] font-semibold text-zinc-500 dark:text-zinc-400">
+                                외부 자막
+                              </span>
+                            )
                           ) : null}
-                          <span className="font-mono text-[10px] text-zinc-400">
+                          <span className="font-mono text-[10.5px] text-zinc-400 tabular-nums">
                             {formatDuration(tr.durationSec)}
                           </span>
                           {playlists.length > 0 && (
@@ -1884,9 +2044,9 @@ export const App: React.FC = () => {
                                 setPlaylistPickerTarget({ item, track: tr })
                               }
                               title="재생목록에 추가"
-                              className="rounded p-1 hover:bg-zinc-300 dark:hover:bg-zinc-700"
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition hover:bg-zinc-300 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
                             >
-                              <Plus className="h-3 w-3" />
+                              <Plus className="h-3.5 w-3.5" />
                             </button>
                           )}
                         </div>
@@ -1902,7 +2062,7 @@ export const App: React.FC = () => {
                         style={{ marginLeft: depth > 0 ? 10 : 0 }}
                         className="rounded-lg border border-zinc-200/70 bg-white/75 dark:border-zinc-800/90 dark:bg-zinc-950/60"
                       >
-                        <div className="flex items-center justify-between gap-1.5 px-2 py-1.5">
+                        <div className="flex min-h-8 items-center justify-between gap-2 px-2 py-1">
                           <button
                             type="button"
                             onClick={() => toggleSubfolderAccordion(item.id, node.key)}
@@ -1919,11 +2079,11 @@ export const App: React.FC = () => {
                               <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
                             )}
                             <span className="min-w-0 truncate">{node.name}</span>
-                            <span className="shrink-0 rounded bg-zinc-200/80 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                            <span className="inline-flex h-5 shrink-0 items-center rounded bg-zinc-200/80 px-1.5 font-mono text-[10px] text-zinc-600 tabular-nums dark:bg-zinc-800 dark:text-zinc-300">
                               {node.totalEntryCount}
                             </span>
                             {node.koTrackCount > 0 && (
-                              <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-600 dark:text-sky-400">
+                              <span className="inline-flex h-5 shrink-0 items-center rounded bg-sky-500/15 px-1.5 text-[9.5px] font-semibold text-sky-600 tabular-nums dark:text-sky-400">
                                 한글 {node.koTrackCount}/{node.totalTrackCount}
                               </span>
                             )}
@@ -1944,7 +2104,7 @@ export const App: React.FC = () => {
                                   ? `${node.name} 하위 폴더 자막 전체 재번역`
                                   : `${node.name} 하위 폴더 비한국어 자막 일괄 사전 번역`
                               }
-                              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 text-[10px] font-semibold text-sky-600 hover:bg-sky-500/20 disabled:opacity-40 dark:text-sky-300"
+                              className="inline-flex h-6 shrink-0 items-center justify-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 text-[10px] font-semibold text-sky-600 transition hover:bg-sky-500/20 disabled:opacity-40 dark:text-sky-300"
                             >
                               <Languages className="h-3 w-3 shrink-0" />
                               <span>
@@ -1962,6 +2122,9 @@ export const App: React.FC = () => {
                             {node.children.map((child) => renderFolderNode(child, depth + 1))}
                             {node.directTracks.map((tr) => renderTrackRow(tr))}
                             {node.directAttachments.map((att) => renderAttachmentRow(att))}
+                            {node.directStandaloneSubtitles.map((sub) =>
+                              renderStandaloneSubtitleRow(sub)
+                            )}
                           </div>
                         )}
                       </div>
@@ -2077,163 +2240,175 @@ export const App: React.FC = () => {
                           </p>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {item.trackCount > 0 ? (
+                        <div className="flex flex-col gap-1.5">
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {item.trackCount > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleOpenPlayer({
+                                    itemId: item.id,
+                                    koSubtitle: settings.koSubtitleEnabled,
+                                  })
+                                }
+                                className="inline-flex h-9 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white transition hover:bg-rose-500"
+                              >
+                                <Play className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">재생</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedItemId(isExpanded ? null : item.id)}
+                                className="inline-flex h-9 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 text-xs font-semibold text-white transition hover:bg-violet-500"
+                              >
+                                <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">파일 열람</span>
+                              </button>
+                            )}
+
                             <button
                               type="button"
+                              disabled={Boolean(batchSubStatus?.active)}
+                              title={
+                                batchRetranslateMode
+                                  ? '폴더 및 모든 하위 폴더 자막 강제 재번역'
+                                  : '폴더 및 모든 하위 폴더 비한국어 자막 일괄 사전 번역'
+                              }
+                              onClick={() =>
+                                void handleStartFolderBatchTranslate(item, '', batchRetranslateMode)
+                              }
+                              className={`inline-flex h-9 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition disabled:opacity-45 ${
+                                isItemBatchActive
+                                  ? 'border-sky-500 bg-sky-500/20 text-sky-600 dark:text-sky-300'
+                                  : translatableCount > 0
+                                    ? 'border-sky-500/45 bg-sky-500/12 text-sky-600 hover:bg-sky-500/20 dark:text-sky-300'
+                                    : 'border-zinc-200 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'
+                              }`}
+                            >
+                              <Languages className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">
+                                {isItemBatchActive
+                                  ? '번역 중'
+                                  : batchRetranslateMode
+                                    ? '폴더 재번역'
+                                    : translatableCount > 0
+                                      ? `자막 번역 ${translatableCount}`
+                                      : '자막 번역'}
+                              </span>
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-6 gap-1.5">
+                            <button
+                              type="button"
+                              title="장면 찾기"
+                              aria-label="장면 찾기"
+                              onClick={() => handleOpenSceneSearch(item)}
+                              className="inline-flex h-8 w-full items-center justify-center rounded-xl border border-zinc-200 text-rose-500 transition hover:bg-rose-500/10 dark:border-zinc-700"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              title="백그라운드 재생"
+                              aria-label="백그라운드 재생"
                               onClick={() =>
                                 void handleOpenPlayer({
                                   itemId: item.id,
+                                  backgroundPlay: true,
                                   koSubtitle: settings.koSubtitleEnabled,
                                 })
                               }
-                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+                              className="inline-flex h-8 w-full items-center justify-center rounded-xl border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                             >
-                              <Play className="h-3.5 w-3.5" />
-                              재생
+                              <Headphones className="h-3.5 w-3.5" />
                             </button>
-                          ) : (
+
                             <button
                               type="button"
-                              onClick={() => setExpandedItemId(isExpanded ? null : item.id)}
-                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500"
-                            >
-                              <FolderOpen className="h-3.5 w-3.5" />
-                              파일 열람
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            disabled={Boolean(batchSubStatus?.active)}
-                            title={
-                              batchRetranslateMode
-                                ? '폴더 및 모든 하위 폴더 자막 강제 재번역'
-                                : '폴더 및 모든 하위 폴더 비한국어 자막 일괄 사전 번역'
-                            }
-                            onClick={() =>
-                              void handleStartFolderBatchTranslate(item, '', batchRetranslateMode)
-                            }
-                            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold transition disabled:opacity-45 ${
-                              isItemBatchActive
-                                ? 'border-sky-500 bg-sky-500/20 text-sky-600 dark:text-sky-300'
-                                : translatableCount > 0
-                                  ? 'border-sky-500/45 bg-sky-500/12 text-sky-600 hover:bg-sky-500/20 dark:text-sky-300'
-                                  : 'border-zinc-200 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'
-                            }`}
-                          >
-                            <Languages className="h-3.5 w-3.5 shrink-0" />
-                            <span>
-                              {isItemBatchActive
-                                ? '번역 중'
-                                : batchRetranslateMode
-                                  ? '폴더 재번역'
-                                  : translatableCount > 0
-                                    ? `자막 번역 ${translatableCount}`
-                                    : '자막 번역'}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            title="장면 찾기"
-                            onClick={() => handleOpenSceneSearch(item)}
-                            className="rounded-xl border border-zinc-200 p-2 text-rose-500 hover:bg-rose-500/10 dark:border-zinc-700"
-                          >
-                            <Sparkles className="h-3.5 w-3.5" />
-                          </button>
-
-                          <button
-                            type="button"
-                            title="백그라운드 재생"
-                            onClick={() =>
-                              void handleOpenPlayer({
-                                itemId: item.id,
-                                backgroundPlay: true,
-                                koSubtitle: settings.koSubtitleEnabled,
-                              })
-                            }
-                            className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                          >
-                            <Headphones className="h-3.5 w-3.5" />
-                          </button>
-
-                          <button
-                            type="button"
-                            title="재생목록에 추가"
-                            onClick={() => {
-                              if (item.trackCount === 1 && item.tracks[0]) {
-                                if (playlists.length === 0) {
-                                  void handleAddAllTracksToNewOrActivePlaylist(item);
+                              title="재생목록에 추가"
+                              aria-label="재생목록에 추가"
+                              onClick={() => {
+                                if (item.trackCount === 1 && item.tracks[0]) {
+                                  if (playlists.length === 0) {
+                                    void handleAddAllTracksToNewOrActivePlaylist(item);
+                                  } else {
+                                    setPlaylistPickerTarget({ item, track: item.tracks[0] });
+                                  }
                                 } else {
-                                  setPlaylistPickerTarget({ item, track: item.tracks[0] });
+                                  void handleAddAllTracksToNewOrActivePlaylist(item);
                                 }
-                              } else {
-                                void handleAddAllTracksToNewOrActivePlaylist(item);
-                              }
-                            }}
-                            className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                          </button>
+                              }}
+                              className="inline-flex h-8 w-full items-center justify-center rounded-xl border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
 
-                          <button
-                            type="button"
-                            title="스트림 주소 보기"
-                            onClick={() => void handleShowRangeStreamInfo(item, 0)}
-                            className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                          >
-                            <Link2 className="h-3.5 w-3.5" />
-                          </button>
+                            <button
+                              type="button"
+                              title="스트림 주소 보기"
+                              aria-label="스트림 주소 보기"
+                              onClick={() => void handleShowRangeStreamInfo(item, 0)}
+                              className="inline-flex h-8 w-full items-center justify-center rounded-xl border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                            >
+                              <Link2 className="h-3.5 w-3.5" />
+                            </button>
 
-                          <button
-                            type="button"
-                            title="외부 플레이어로 열기"
-                            onClick={() => void handleOpenExternalPlayer(item.id, 0)}
-                            className="rounded-xl border border-zinc-200 p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </button>
+                            <button
+                              type="button"
+                              title="외부 플레이어로 열기"
+                              aria-label="외부 플레이어로 열기"
+                              onClick={() => void handleOpenExternalPlayer(item.id, 0)}
+                              className="inline-flex h-8 w-full items-center justify-center rounded-xl border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </button>
 
-                          <button
-                            type="button"
-                            title="보관함에서 삭제"
-                            onClick={() => void handleDeleteVaultItem(item)}
-                            className="rounded-xl border border-zinc-200 p-2 text-rose-500 hover:bg-rose-500/10 dark:border-zinc-700"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                            <button
+                              type="button"
+                              title="보관함에서 삭제"
+                              aria-label="보관함에서 삭제"
+                              onClick={() => void handleDeleteVaultItem(item)}
+                              className="inline-flex h-8 w-full items-center justify-center rounded-xl border border-zinc-200 text-rose-500 transition hover:bg-rose-500/10 dark:border-zinc-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
 
                         {(item.trackCount > 1 ||
                           item.hasKoSrt ||
                           folderTree.hasSubfolders ||
                           attachmentCount > 0 ||
-                          (item.standaloneSubtitles?.length ?? 0) > 0) && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-2 text-[11px] dark:border-zinc-800">
+                          standaloneSubCount > 0) && (
+                          <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-2 text-[11px] dark:border-zinc-800">
                             {item.trackCount > 1 ||
                             folderTree.hasSubfolders ||
                             attachmentCount > 0 ||
-                            (item.standaloneSubtitles?.length ?? 0) > 0 ? (
+                            standaloneSubCount > 0 ? (
                               <button
                                 type="button"
                                 onClick={() =>
                                   setExpandedItemId(isExpanded ? null : item.id)
                                 }
-                                className="inline-flex items-center gap-1 font-semibold text-zinc-600 hover:text-rose-500 dark:text-zinc-300"
+                                className="inline-flex h-7 items-center gap-1 rounded-lg px-1 -ml-1 font-semibold text-zinc-600 transition hover:text-rose-500 dark:text-zinc-300"
                               >
                                 {isExpanded ? (
-                                  <ChevronUp className="h-3.5 w-3.5" />
+                                  <ChevronUp className="h-3.5 w-3.5 shrink-0" />
                                 ) : (
-                                  <ChevronDown className="h-3.5 w-3.5" />
+                                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
                                 )}
-                                {folderTree.hasSubfolders
-                                  ? `폴더 트리 · ${folderTree.allFolderKeys.length}개 폴더 · ${item.trackCount + attachmentCount}개 항목`
-                                  : attachmentCount > 0
-                                    ? `파일 목록 · 트랙 ${item.trackCount} · 동봉 ${attachmentCount}`
-                                    : item.trackCount > 1
-                                      ? `개별 트랙 보기 · ${item.trackCount}`
-                                      : `단독 자막 보기 · ${item.standaloneSubtitles?.length ?? 0}`}
+                                <span className="truncate">
+                                  {folderTree.hasSubfolders
+                                    ? `폴더 트리 · ${folderTree.allFolderKeys.length}개 폴더 · ${item.trackCount + attachmentCount + standaloneSubCount}개 항목`
+                                    : attachmentCount > 0
+                                      ? `파일 목록 · 트랙 ${item.trackCount} · 동봉 ${attachmentCount}${standaloneSubCount > 0 ? ` · 자막 ${standaloneSubCount}` : ''}`
+                                      : item.trackCount > 1
+                                        ? `개별 트랙 보기 · ${item.trackCount}${standaloneSubCount > 0 ? ` · 자막 ${standaloneSubCount}` : ''}`
+                                        : `단독 자막 보기 · ${standaloneSubCount}`}
+                                </span>
                               </button>
                             ) : (
                               <span />
@@ -2241,7 +2416,7 @@ export const App: React.FC = () => {
 
                             <div className="flex items-center gap-2.5">
                               {koSubCount > 0 && (
-                                <label className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                                <label className="inline-flex h-7 cursor-pointer items-center gap-1 text-[10.5px] text-zinc-500 dark:text-zinc-400">
                                   <input
                                     type="checkbox"
                                     checked={batchRetranslateMode}
@@ -2255,7 +2430,7 @@ export const App: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => void handleClearKoSrt(item)}
-                                  className="text-sky-600 hover:underline dark:text-sky-400"
+                                  className="inline-flex h-7 items-center text-sky-600 hover:underline dark:text-sky-400"
                                 >
                                   .ko.srt 캐시 초기화
                                 </button>
@@ -2267,23 +2442,24 @@ export const App: React.FC = () => {
                         {isExpanded &&
                           (item.tracks.length > 0 ||
                             attachmentCount > 0 ||
-                            (item.standaloneSubtitles?.length ?? 0) > 0) && (
+                            standaloneSubCount > 0) && (
                             <div className="max-h-96 space-y-1.5 overflow-y-auto rounded-xl bg-zinc-50 p-2 dark:bg-zinc-900/90">
                               {folderTree.hasSubfolders ? (
                                 <>
-                                  <div className="flex items-center justify-between gap-2 px-1 pb-1 text-[10.5px] text-zinc-500 dark:text-zinc-400">
-                                    <span>
+                                  <div className="flex min-h-7 items-center justify-between gap-2 px-2 pb-0.5 text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                                    <span className="truncate tabular-nums">
                                       하위 폴더 {folderTree.allFolderKeys.length}개
                                       {koSubCount > 0 ? ` · 한국어 자막 ${koSubCount}/${item.trackCount}` : ''}
                                       {attachmentCount > 0 ? ` · 동봉 ${attachmentCount}` : ''}
+                                      {standaloneSubCount > 0 ? ` · 단독 자막 ${standaloneSubCount}` : ''}
                                     </span>
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex shrink-0 items-center gap-1">
                                       <button
                                         type="button"
                                         onClick={() =>
                                           setAllSubfoldersCollapsed(item.id, folderTree.allFolderKeys, false)
                                         }
-                                        className="font-semibold hover:text-rose-500"
+                                        className="inline-flex h-6 items-center justify-center rounded-md px-1.5 font-semibold transition hover:bg-zinc-200/70 hover:text-rose-500 dark:hover:bg-zinc-800"
                                       >
                                         모두 펼치기
                                       </button>
@@ -2292,18 +2468,22 @@ export const App: React.FC = () => {
                                         onClick={() =>
                                           setAllSubfoldersCollapsed(item.id, folderTree.allFolderKeys, true)
                                         }
-                                        className="font-semibold hover:text-rose-500"
+                                        className="inline-flex h-6 items-center justify-center rounded-md px-1.5 font-semibold transition hover:bg-zinc-200/70 hover:text-rose-500 dark:hover:bg-zinc-800"
                                       >
                                         모두 접기
                                       </button>
                                     </div>
                                   </div>
                                   {(folderTree.rootTracks.length > 0 ||
-                                    folderTree.rootAttachments.length > 0) && (
+                                    folderTree.rootAttachments.length > 0 ||
+                                    folderTree.rootStandaloneSubtitles.length > 0) && (
                                     <div className="space-y-1 pb-1">
                                       {folderTree.rootTracks.map((tr) => renderTrackRow(tr))}
                                       {folderTree.rootAttachments.map((att) =>
                                         renderAttachmentRow(att)
+                                      )}
+                                      {folderTree.rootStandaloneSubtitles.map((sub) =>
+                                        renderStandaloneSubtitleRow(sub)
                                       )}
                                     </div>
                                   )}
@@ -2315,28 +2495,10 @@ export const App: React.FC = () => {
                                   {folderTree.rootAttachments.map((att) =>
                                     renderAttachmentRow(att)
                                   )}
+                                  {folderTree.rootStandaloneSubtitles.map((sub) =>
+                                    renderStandaloneSubtitleRow(sub)
+                                  )}
                                 </>
-                              )}
-                              {(item.standaloneSubtitles?.length ?? 0) > 0 && (
-                                <div className="border-t border-zinc-200/70 pt-1.5 dark:border-zinc-800">
-                                  <p className="px-2 pb-1 text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                                    보존된 단독 자막 · {item.standaloneSubtitles?.length}개
-                                  </p>
-                                  {item.standaloneSubtitles?.map((sub) => (
-                                    <div
-                                      key={sub.relPath}
-                                      title={sub.relPath}
-                                      className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] text-zinc-600 dark:text-zinc-300"
-                                    >
-                                      <span className="min-w-0 flex-1 truncate">
-                                        {sub.relPath}
-                                      </span>
-                                      <span className="shrink-0 font-mono text-[10px] text-zinc-400 uppercase">
-                                        {sub.ext}
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
                               )}
                             </div>
                           )}
@@ -2355,7 +2517,7 @@ export const App: React.FC = () => {
             {/* Playlist Sidebar */}
             <aside className="flex flex-col gap-3 rounded-2xl border border-zinc-200 bg-white p-4 md:col-span-4 dark:border-zinc-800 dark:bg-[#121621]">
               <h2 className="text-sm font-bold">내 재생목록</h2>
-              <div className="flex gap-1.5">
+              <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   value={newPlaylistName}
@@ -2363,16 +2525,16 @@ export const App: React.FC = () => {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void handleCreatePlaylist();
                   }}
-                  placeholder="새 재생목록 이름 (예: 보이스팩)"
-                  className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs focus:border-rose-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900"
+                  placeholder="새 재생목록 이름"
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs focus:border-rose-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900"
                 />
                 <button
                   type="button"
                   onClick={() => void handleCreatePlaylist()}
-                  className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+                  className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white transition hover:bg-rose-500"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  생성
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
+                  <span>생성</span>
                 </button>
               </div>
 
@@ -2405,7 +2567,7 @@ export const App: React.FC = () => {
                           void handleDeletePlaylist(pl);
                         }}
                         aria-label="재생목록 삭제"
-                        className="rounded-lg p-1.5 text-zinc-400 hover:text-rose-500"
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-rose-500/10 hover:text-rose-500"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -2442,10 +2604,10 @@ export const App: React.FC = () => {
                             koSubtitle: settings.koSubtitleEnabled,
                           })
                         }
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-40"
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-40"
                       >
-                        <Play className="h-3.5 w-3.5" />
-                        전체 재생
+                        <Play className="h-3.5 w-3.5 shrink-0" />
+                        <span>전체 재생</span>
                       </button>
                       <button
                         type="button"
@@ -2457,10 +2619,10 @@ export const App: React.FC = () => {
                             koSubtitle: settings.koSubtitleEnabled,
                           })
                         }
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-300 disabled:opacity-40"
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 text-xs font-semibold text-emerald-600 transition hover:bg-emerald-500/20 disabled:opacity-40 dark:text-emerald-300"
                       >
-                        <Headphones className="h-3.5 w-3.5" />
-                        백그라운드 보이스팩 재생
+                        <Headphones className="h-3.5 w-3.5 shrink-0" />
+                        <span>백그라운드 보이스팩 재생</span>
                       </button>
                     </div>
                   </div>
@@ -2474,7 +2636,7 @@ export const App: React.FC = () => {
                       {activePlaylist.items.map((tr, idx) => (
                         <div
                           key={`${tr.itemId}_${tr.trackIndex}_${idx}`}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-zinc-100 bg-zinc-50/70 px-3 py-2 text-xs dark:border-zinc-800/80 dark:bg-zinc-900/60"
+                          className="flex min-h-10 items-center justify-between gap-2 rounded-xl border border-zinc-100 bg-zinc-50/70 px-3 py-1.5 text-xs dark:border-zinc-800/80 dark:bg-zinc-900/60"
                         >
                           <button
                             type="button"
@@ -2487,7 +2649,7 @@ export const App: React.FC = () => {
                             }
                             className="flex min-w-0 flex-1 items-center gap-2 text-left"
                           >
-                            <span className="w-5 font-mono text-[11px] text-zinc-400">
+                            <span className="w-5 shrink-0 font-mono text-[11px] text-zinc-400 tabular-nums">
                               {idx + 1}
                             </span>
                             {tr.mediaKind === 'audio' ? (
@@ -2500,7 +2662,7 @@ export const App: React.FC = () => {
 
                           <div className="flex shrink-0 items-center gap-1">
                             {tr.durationSec ? (
-                              <span className="mr-1 font-mono text-[11px] text-zinc-400">
+                              <span className="mr-1 font-mono text-[11px] text-zinc-400 tabular-nums">
                                 {formatDuration(tr.durationSec)}
                               </span>
                             ) : null}
@@ -2508,7 +2670,7 @@ export const App: React.FC = () => {
                               type="button"
                               disabled={idx === 0}
                               onClick={() => void handleMovePlaylistTrack(activePlaylist.id, idx, -1)}
-                              className="rounded p-1 hover:bg-zinc-200 disabled:opacity-30 dark:hover:bg-zinc-800"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg transition hover:bg-zinc-200 disabled:opacity-30 dark:hover:bg-zinc-800"
                             >
                               <ArrowUp className="h-3.5 w-3.5" />
                             </button>
@@ -2516,14 +2678,14 @@ export const App: React.FC = () => {
                               type="button"
                               disabled={idx === activePlaylist.items.length - 1}
                               onClick={() => void handleMovePlaylistTrack(activePlaylist.id, idx, 1)}
-                              className="rounded p-1 hover:bg-zinc-200 disabled:opacity-30 dark:hover:bg-zinc-800"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg transition hover:bg-zinc-200 disabled:opacity-30 dark:hover:bg-zinc-800"
                             >
                               <ArrowDown className="h-3.5 w-3.5" />
                             </button>
                             <button
                               type="button"
                               onClick={() => void handleRemovePlaylistTrack(activePlaylist.id, idx)}
-                              className="rounded p-1 text-rose-500 hover:bg-rose-500/10"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-rose-500 transition hover:bg-rose-500/10"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
@@ -2579,30 +2741,30 @@ export const App: React.FC = () => {
                     <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
                       {subStatus?.asrReady
                         ? `준비 완료 · ${subStatus.asrModelName}`
-                        : '미설치 · 최초 1회 다운로드 필요 (약 238MB)'}
+                        : '미설치 · 최초 1회 다운로드 필요 · 약 238MB'}
                     </p>
                   </div>
 
                   {subStatus?.asrReady ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-500">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> 준비됨
+                    <span className="inline-flex h-7 items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 text-[11px] font-bold text-emerald-500">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> 준비됨
                     </span>
                   ) : asrProgress ? (
                     <button
                       type="button"
                       onClick={() => asrAbortRef.current?.abort()}
-                      className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-400"
+                      className="inline-flex h-9 items-center justify-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-semibold text-rose-400 transition hover:bg-rose-500/20"
                     >
-                      <X className="h-3.5 w-3.5" /> 취소
+                      <X className="h-3.5 w-3.5 shrink-0" /> 취소
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => void handleDownloadAsrModel()}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3 text-xs font-semibold text-white transition hover:bg-sky-500"
                     >
-                      <Download className="h-3.5 w-3.5" />
-                      SenseVoice 다운로드
+                      <Download className="h-3.5 w-3.5 shrink-0" />
+                      <span>SenseVoice 다운로드</span>
                     </button>
                   )}
                 </div>
@@ -2640,7 +2802,7 @@ export const App: React.FC = () => {
                         sourceLanguage: e.target.value as RonaMediaSettings['sourceLanguage'],
                       })
                     }
-                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
+                    className="h-9 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-900"
                   >
                     <option value="auto">자동 감지</option>
                     <option value="ja">일본어</option>
@@ -2654,17 +2816,19 @@ export const App: React.FC = () => {
                   <span className="font-semibold text-zinc-600 dark:text-zinc-300">
                     선행 추출 구간: +{settings.lookAheadSec}초
                   </span>
-                  <input
-                    type="range"
-                    min={10}
-                    max={15}
-                    step={1}
-                    value={settings.lookAheadSec}
-                    onChange={(e) =>
-                      void updateSettings({ lookAheadSec: Number(e.target.value) })
-                    }
-                    className="mt-2 accent-rose-600"
-                  />
+                  <div className="flex h-9 items-center">
+                    <input
+                      type="range"
+                      min={10}
+                      max={15}
+                      step={1}
+                      value={settings.lookAheadSec}
+                      onChange={(e) =>
+                        void updateSettings({ lookAheadSec: Number(e.target.value) })
+                      }
+                      className="w-full accent-rose-600"
+                    />
+                  </div>
                 </label>
               </div>
             </section>
@@ -2693,7 +2857,7 @@ export const App: React.FC = () => {
                         translationEngine: e.target.value as RonaSubtitleTranslationEngine,
                       })
                     }
-                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
+                    className="h-9 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-900"
                   >
                     <option value="translategemma">TranslateGemma 4B · 기본</option>
                     <option value="uncensored_gguf">로컬 GGUF 모델</option>
@@ -2713,7 +2877,7 @@ export const App: React.FC = () => {
                         translationContextSize: Number(e.target.value),
                       })
                     }
-                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
+                    className="h-9 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-900"
                   >
                     <option value={512}>512 토큰 · 최소 메모리</option>
                     <option value={768}>768 토큰 · 권장</option>
@@ -2758,12 +2922,12 @@ export const App: React.FC = () => {
                           : { uncensoredGgufModelPath: e.target.value }
                       )
                     }
-                    className="w-full rounded-xl border border-zinc-200 bg-white px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-800"
+                    className="h-9 w-full rounded-xl border border-zinc-200 bg-white px-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-800"
                   >
                     <option value="">자동 선택</option>
                     {(subStatus?.ggufCandidates || []).map((m) => (
                       <option key={m.path} value={m.path}>
-                        {m.name} ({formatBytes(m.sizeBytes)})
+                        {m.name} · {formatBytes(m.sizeBytes)}
                       </option>
                     ))}
                   </select>
@@ -2776,23 +2940,23 @@ export const App: React.FC = () => {
                     type="url"
                     value={settings.remoteApiBaseUrl || ''}
                     onChange={(e) => void updateSettings({ remoteApiBaseUrl: e.target.value })}
-                    placeholder="API Base URL (예: https://api.openai.com/v1)"
-                    className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 dark:border-zinc-700 dark:bg-zinc-800"
+                    placeholder="API Base URL · https://api.openai.com/v1"
+                    className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-800"
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <input
                       type="text"
                       value={settings.remoteApiModel || ''}
                       onChange={(e) => void updateSettings({ remoteApiModel: e.target.value })}
-                      placeholder="모델명 (예: gpt-4o-mini)"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 dark:border-zinc-700 dark:bg-zinc-800"
+                      placeholder="모델명 · gpt-4o-mini"
+                      className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-800"
                     />
                     <input
                       type="password"
                       value={settings.remoteApiKey || ''}
                       onChange={(e) => void updateSettings({ remoteApiKey: e.target.value })}
                       placeholder="API Key"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 dark:border-zinc-700 dark:bg-zinc-800"
+                      className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-800"
                     />
                   </div>
                 </div>
@@ -2829,10 +2993,10 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void window.rona.ui.useBuiltinFallback()}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                  className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-300 px-3 text-xs font-semibold text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  기본 화면으로 전환
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                  <span>기본 화면으로 전환</span>
                 </button>
               </div>
 
@@ -2844,7 +3008,7 @@ export const App: React.FC = () => {
                     onChange={(e) =>
                       void updateSettings({ doubleTapSeekSec: Number(e.target.value) })
                     }
-                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
+                    className="h-9 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-900"
                   >
                     <option value={5}>5초</option>
                     <option value={10}>10초 · 기본</option>
@@ -2860,7 +3024,7 @@ export const App: React.FC = () => {
                     onChange={(e) =>
                       void updateSettings({ longPressSpeed: Number(e.target.value) })
                     }
-                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900"
+                    className="h-9 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-900"
                   >
                     <option value={1.5}>1.5x 배속</option>
                     <option value={2.0}>2.0x 배속 · 기본</option>
@@ -2873,51 +3037,57 @@ export const App: React.FC = () => {
                   <span className="font-semibold">
                     가로 시킹 드래그 감도: {settings.seekSensitivity.toFixed(1)}x
                   </span>
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={2.0}
-                    step={0.1}
-                    value={settings.seekSensitivity}
-                    onChange={(e) =>
-                      void updateSettings({ seekSensitivity: Number(e.target.value) })
-                    }
-                    className="mt-2 accent-rose-600"
-                  />
+                  <div className="flex h-9 items-center">
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={2.0}
+                      step={0.1}
+                      value={settings.seekSensitivity}
+                      onChange={(e) =>
+                        void updateSettings({ seekSensitivity: Number(e.target.value) })
+                      }
+                      className="w-full accent-rose-600"
+                    />
+                  </div>
                 </label>
 
                 <label className="flex flex-col gap-1">
                   <span className="font-semibold">
                     세로 드래그 감도: {settings.verticalSensitivity.toFixed(1)}x
                   </span>
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={2.0}
-                    step={0.1}
-                    value={settings.verticalSensitivity}
-                    onChange={(e) =>
-                      void updateSettings({ verticalSensitivity: Number(e.target.value) })
-                    }
-                    className="mt-2 accent-rose-600"
-                  />
+                  <div className="flex h-9 items-center">
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={2.0}
+                      step={0.1}
+                      value={settings.verticalSensitivity}
+                      onChange={(e) =>
+                        void updateSettings({ verticalSensitivity: Number(e.target.value) })
+                      }
+                      className="w-full accent-rose-600"
+                    />
+                  </div>
                 </label>
 
                 <label className="flex flex-col gap-1">
                   <span className="font-semibold">
                     한글 자막 글자 크기: {settings.subtitleFontSizeSp}sp
                   </span>
-                  <input
-                    type="range"
-                    min={14}
-                    max={28}
-                    step={1}
-                    value={settings.subtitleFontSizeSp}
-                    onChange={(e) =>
-                      void updateSettings({ subtitleFontSizeSp: Number(e.target.value) })
-                    }
-                    className="mt-2 accent-rose-600"
-                  />
+                  <div className="flex h-9 items-center">
+                    <input
+                      type="range"
+                      min={14}
+                      max={28}
+                      step={1}
+                      value={settings.subtitleFontSizeSp}
+                      onChange={(e) =>
+                        void updateSettings({ subtitleFontSizeSp: Number(e.target.value) })
+                      }
+                      className="w-full accent-rose-600"
+                    />
+                  </div>
                 </label>
 
                 <div className="flex flex-col justify-center gap-2">
@@ -2980,7 +3150,7 @@ export const App: React.FC = () => {
                     .then(setPlaybackState)
                 }
                 aria-label="이전"
-                className="rounded-lg p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800"
               >
                 <SkipBack className="h-4 w-4" />
               </button>
@@ -2992,7 +3162,7 @@ export const App: React.FC = () => {
                     .then(setPlaybackState)
                 }
                 aria-label="재생/일시정지"
-                className="rounded-xl bg-rose-600 p-2 text-white hover:bg-rose-500"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-rose-600 text-white hover:bg-rose-500"
               >
                 {playbackState.playing ? (
                   <Pause className="h-4 w-4" />
@@ -3008,7 +3178,7 @@ export const App: React.FC = () => {
                     .then(setPlaybackState)
                 }
                 aria-label="다음"
-                className="rounded-lg p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800"
               >
                 <SkipForward className="h-4 w-4" />
               </button>
@@ -3020,7 +3190,7 @@ export const App: React.FC = () => {
                     .then(setPlaybackState)
                 }
                 aria-label="정지"
-                className="rounded-lg p-2 text-rose-500 hover:bg-rose-500/10"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-500 hover:bg-rose-500/10"
               >
                 <Square className="h-4 w-4" />
               </button>
@@ -3056,14 +3226,14 @@ export const App: React.FC = () => {
             type="button"
             autoFocus
             onClick={() => setPendingZipCleanup(null)}
-            className="rounded-xl border border-zinc-700 px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+            className="inline-flex h-9 items-center justify-center rounded-xl border border-zinc-700 px-3.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
           >
             나중에 직접 삭제
           </button>
           <button
             type="button"
             onClick={() => void handleConfirmDeleteSourceZip()}
-            className="rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+            className="inline-flex h-9 items-center justify-center rounded-xl bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-500"
           >
             원본 .zip 즉시 삭제
           </button>
@@ -3109,7 +3279,7 @@ export const App: React.FC = () => {
             type="button"
             autoFocus
             onClick={() => setPlaylistPickerTarget(null)}
-            className="rounded-xl border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300"
+            className="inline-flex h-9 items-center justify-center rounded-xl border border-zinc-700 px-3.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
           >
             닫기
           </button>
@@ -3146,7 +3316,7 @@ export const App: React.FC = () => {
                 void navigator.clipboard?.writeText(streamInfoModal.url);
                 toast('HTTP Range 스트림 URL을 복사했습니다.', 'success');
               }}
-              className="rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white"
+              className="inline-flex h-9 items-center justify-center rounded-xl bg-sky-600 px-3.5 text-xs font-semibold text-white hover:bg-sky-500"
             >
               URL 복사
             </button>
@@ -3155,7 +3325,7 @@ export const App: React.FC = () => {
             type="button"
             autoFocus
             onClick={() => setStreamInfoModal(null)}
-            className="rounded-xl border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300"
+            className="inline-flex h-9 items-center justify-center rounded-xl border border-zinc-700 px-3.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
           >
             닫기
           </button>
@@ -3322,7 +3492,7 @@ export const App: React.FC = () => {
                     if (next <= 1) setImagePan({ x: 0, y: 0 });
                   }}
                   aria-label="축소"
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                 >
                   <ZoomOut className="h-4 w-4" />
                 </button>
@@ -3332,7 +3502,7 @@ export const App: React.FC = () => {
                     setImageZoom(1);
                     setImagePan({ x: 0, y: 0 });
                   }}
-                  className="rounded-lg bg-zinc-800 px-2 py-1.5 font-mono text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700"
+                  className="inline-flex h-8 items-center justify-center rounded-lg bg-zinc-800 px-2 font-mono text-[11px] font-semibold text-zinc-200 tabular-nums hover:bg-zinc-700"
                 >
                   100%
                 </button>
@@ -3340,7 +3510,7 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() => setImageZoom((z) => Math.min(5, Number((z + 0.5).toFixed(2))))}
                   aria-label="확대"
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                 >
                   <ZoomIn className="h-4 w-4" />
                 </button>
@@ -3351,7 +3521,7 @@ export const App: React.FC = () => {
                     if (cur) void handleOpenExternalPlayer(imageViewer.itemId, 0, cur.relPath);
                   }}
                   title="외부 앱으로 열기"
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                 >
                   <ExternalLink className="h-4 w-4" />
                 </button>
@@ -3359,7 +3529,7 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() => setImageViewer(null)}
                   aria-label="닫기"
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -3553,7 +3723,7 @@ export const App: React.FC = () => {
                     </option>
                   ))}
                 </select>
-                <div className="inline-flex rounded-lg border border-zinc-700 bg-zinc-900 p-0.5 text-[10px]">
+                <div className="inline-flex h-8 items-center rounded-lg border border-zinc-700 bg-zinc-900 p-0.5 text-[10px]">
                   {(
                     [
                       ['sm', '작게'],
@@ -3565,7 +3735,7 @@ export const App: React.FC = () => {
                       key={sz}
                       type="button"
                       onClick={() => setTextFontSize(sz)}
-                      className={`rounded-md px-2 py-1 font-semibold ${
+                      className={`inline-flex h-full items-center justify-center rounded-md px-2 font-semibold ${
                         textFontSize === sz
                           ? 'bg-zinc-700 text-white'
                           : 'text-zinc-400 hover:text-zinc-200'
@@ -3583,7 +3753,7 @@ export const App: React.FC = () => {
                       toast('본문 텍스트를 복사했습니다.', 'success');
                     }}
                     title="복사"
-                    className="rounded-lg bg-zinc-800 p-1.5 text-zinc-200 hover:bg-zinc-700"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                   >
                     <Copy className="h-3.5 w-3.5" />
                   </button>
@@ -3594,7 +3764,7 @@ export const App: React.FC = () => {
                     void handleOpenExternalPlayer(textReader.itemId, 0, textReader.relPath)
                   }
                   title="외부 앱으로 열기"
-                  className="rounded-lg bg-zinc-800 p-1.5 text-zinc-200 hover:bg-zinc-700"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                 </button>
@@ -3602,7 +3772,7 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() => setTextReader(null)}
                   aria-label="닫기"
-                  className="rounded-lg bg-zinc-800 p-1.5 text-zinc-200 hover:bg-zinc-700"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -3677,7 +3847,7 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() => setPdfZoom((z) => Math.max(1, Number((z - 0.35).toFixed(2))))}
                   aria-label="축소"
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                 >
                   <ZoomOut className="h-4 w-4" />
                 </button>
@@ -3685,7 +3855,7 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() => setPdfZoom((z) => Math.min(3.5, Number((z + 0.35).toFixed(2))))}
                   aria-label="확대"
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                 >
                   <ZoomIn className="h-4 w-4" />
                 </button>
@@ -3694,16 +3864,16 @@ export const App: React.FC = () => {
                   onClick={() =>
                     void handleOpenExternalPlayer(pdfViewer.itemId, 0, pdfViewer.relPath)
                   }
-                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-zinc-800 px-2.5 text-[11px] font-semibold text-zinc-100 hover:bg-zinc-700"
+                  className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-zinc-800 px-2.5 text-[11px] font-semibold text-zinc-100 hover:bg-zinc-700"
                 >
-                  <ExternalLink className="h-3.5 w-3.5" />
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                   <span>외부 앱</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setPdfViewer(null)}
                   aria-label="닫기"
-                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                 >
                   <X className="h-4 w-4" />
                 </button>

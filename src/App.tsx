@@ -2,18 +2,24 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Copy,
   Cpu,
   Download,
   ExternalLink,
+  File,
   FileArchive,
+  FileText,
   Film,
   Folder,
   FolderOpen,
   Headphones,
+  Image as ImageIcon,
   Languages,
   Link2,
   ListMusic,
@@ -31,8 +37,11 @@ import {
   Square,
   Trash2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type {
+  RonaMediaAttachmentEntry,
   RonaMediaImportZipResult,
   RonaMediaPlaybackState,
   RonaMediaPlaylist,
@@ -41,6 +50,7 @@ import type {
   RonaMediaSettings,
   RonaMediaSubtitleBatchStatus,
   RonaMediaSubtitleEngineStatus,
+  RonaMediaTextFileResult,
   RonaMediaTrackEntry,
   RonaMediaVaultItem,
   RonaSubtitleTranslationEngine,
@@ -48,7 +58,19 @@ import type {
 import moduleManifest from '../manifest.json';
 
 type ModuleTab = 'library' | 'playlists' | 'settings';
-type MediaFilter = 'all' | 'video' | 'audio' | 'kosrt';
+type MediaFilter = 'all' | 'video' | 'audio' | 'docs' | 'kosrt';
+
+const TRANSLATABLE_SUB_EXTS = ['.srt', '.vtt', '.ass', '.ssa', '.lrc', '.sbv', '.ttml', '.dfxp'];
+
+const TEXT_VIEWER_CHARSETS = [
+  { value: 'auto', label: '자동 감지' },
+  { value: 'UTF-8', label: 'UTF-8' },
+  { value: 'CP949', label: 'CP949 · 한국어' },
+  { value: 'Shift-JIS', label: 'Shift-JIS · 일본어' },
+  { value: 'GBK', label: 'GBK · 중국어 간체' },
+  { value: 'Big5', label: 'Big5 · 중국어 번체' },
+  { value: 'UTF-16', label: 'UTF-16' },
+];
 
 const ZIP_CHARSETS = [
   { value: 'auto', label: '인코딩 자동' },
@@ -113,8 +135,11 @@ interface MediaFolderTreeNode {
   name: string;
   diskPrefix: string;
   directTracks: RonaMediaTrackEntry[];
+  directAttachments: RonaMediaAttachmentEntry[];
   children: MediaFolderTreeNode[];
   totalTrackCount: number;
+  totalAttachmentCount: number;
+  totalEntryCount: number;
   koTrackCount: number;
   translatableTrackCount: number;
 }
@@ -127,11 +152,11 @@ function extractDirFromRelPath(relPath: string): string {
   return idx > 0 ? norm.slice(0, idx) : '';
 }
 
-function computeFallbackWrapper(tracks: RonaMediaTrackEntry[]): string {
-  if (!tracks.length) return '';
+function computeFallbackWrapper(relPaths: string[]): string {
+  if (!relPaths.length) return '';
   let candidate = '';
-  for (const tr of tracks) {
-    const norm = (tr.relPath || '').replace(/\\/g, '/');
+  for (const rel of relPaths) {
+    const norm = (rel || '').replace(/\\/g, '/');
     const slash = norm.indexOf('/');
     if (slash <= 0) return '';
     const top = norm.slice(0, slash);
@@ -149,6 +174,11 @@ function stripLeadingWrapper(dirPath: string, wrapper: string): string {
   return dirPath;
 }
 
+function hasSupportedSubtitleExt(pathStr?: string): boolean {
+  const lower = (pathStr || '').trim().toLowerCase();
+  return TRANSLATABLE_SUB_EXTS.some((ext) => lower.endsWith(ext));
+}
+
 function isTrackKoreanSubtitle(tr: RonaMediaTrackEntry): boolean {
   return Boolean(tr.hasKoSrt || tr.subtitleIsKorean);
 }
@@ -156,22 +186,37 @@ function isTrackKoreanSubtitle(tr: RonaMediaTrackEntry): boolean {
 function isTrackTranslatableSubtitle(tr: RonaMediaTrackEntry): boolean {
   if (isTrackKoreanSubtitle(tr)) return false;
   if (tr.hasTranslatableSubtitle) return true;
-  const sub = (tr.matchedSubtitlePath || '').toLowerCase();
-  return (
-    Boolean(tr.hasExternalSubtitle) &&
-    (sub.endsWith('.srt') || sub.endsWith('.vtt') || sub.endsWith('.ass') || sub.endsWith('.ssa'))
-  );
+  return Boolean(tr.hasExternalSubtitle && hasSupportedSubtitleExt(tr.matchedSubtitlePath));
 }
 
-function buildMediaFolderTree(item: RonaMediaVaultItem): {
+function buildMediaFolderTree(
+  item: RonaMediaVaultItem,
+  filter: MediaFilter = 'all'
+): {
   hasSubfolders: boolean;
   rootTracks: RonaMediaTrackEntry[];
+  rootAttachments: RonaMediaAttachmentEntry[];
   children: MediaFolderTreeNode[];
   allFolderKeys: string[];
 } {
-  const tracks = item.tracks || [];
-  const fallbackWrapper = item.commonWrapperFolder ?? computeFallbackWrapper(tracks);
+  const allTracks = item.tracks || [];
+  const allAttachments = item.attachments || [];
+  const tracks = allTracks.filter((tr) => {
+    if (filter === 'video') return tr.mediaKind === 'video';
+    if (filter === 'audio') return tr.mediaKind === 'audio';
+    if (filter === 'docs') return false;
+    if (filter === 'kosrt') return Boolean(tr.hasKoSrt || tr.subtitleIsKorean || tr.hasExternalSubtitle);
+    return true;
+  });
+  const attachments = filter === 'all' || filter === 'docs' ? allAttachments : [];
+  const fallbackWrapper =
+    item.commonWrapperFolder ??
+    computeFallbackWrapper([
+      ...allTracks.map((t) => t.relPath),
+      ...allAttachments.map((a) => a.relPath),
+    ]);
   const rootTracks: RonaMediaTrackEntry[] = [];
+  const rootAttachments: RonaMediaAttachmentEntry[] = [];
   const nodeMap = new Map<string, MediaFolderTreeNode>();
   const topChildren: MediaFolderTreeNode[] = [];
   const allFolderKeys: string[] = [];
@@ -193,8 +238,11 @@ function buildMediaFolderTree(item: RonaMediaVaultItem): {
           name: seg,
           diskPrefix,
           directTracks: [],
+          directAttachments: [],
           children: [],
           totalTrackCount: 0,
+          totalAttachmentCount: 0,
+          totalEntryCount: 0,
           koTrackCount: 0,
           translatableTrackCount: 0,
         };
@@ -234,21 +282,52 @@ function buildMediaFolderTree(item: RonaMediaVaultItem): {
     }
   }
 
-  const computeStats = (node: MediaFolderTreeNode): { total: number; ko: number; translatable: number } => {
+  for (const att of attachments) {
+    const diskDir =
+      typeof att.diskFolderPath === 'string'
+        ? att.diskFolderPath
+        : extractDirFromRelPath(att.relPath);
+    const displayDir =
+      typeof att.folderPath === 'string'
+        ? att.folderPath
+        : stripLeadingWrapper(diskDir, fallbackWrapper);
+    const parts = displayDir
+      .split('/')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) {
+      rootAttachments.push(att);
+    } else {
+      const inferredWrapper =
+        diskDir.endsWith(displayDir) && diskDir.length > displayDir.length
+          ? diskDir.slice(0, diskDir.length - displayDir.length).replace(/\/+$/, '')
+          : fallbackWrapper;
+      const folderNode = getOrCreateFolder(parts, inferredWrapper);
+      folderNode.directAttachments.push(att);
+    }
+  }
+
+  const computeStats = (
+    node: MediaFolderTreeNode
+  ): { tracks: number; attachments: number; ko: number; translatable: number } => {
     node.children.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    let total = node.directTracks.length;
+    let trTotal = node.directTracks.length;
+    let attTotal = node.directAttachments.length;
     let ko = node.directTracks.filter(isTrackKoreanSubtitle).length;
     let translatable = node.directTracks.filter(isTrackTranslatableSubtitle).length;
     for (const child of node.children) {
       const st = computeStats(child);
-      total += st.total;
+      trTotal += st.tracks;
+      attTotal += st.attachments;
       ko += st.ko;
       translatable += st.translatable;
     }
-    node.totalTrackCount = total;
+    node.totalTrackCount = trTotal;
+    node.totalAttachmentCount = attTotal;
+    node.totalEntryCount = trTotal + attTotal;
     node.koTrackCount = ko;
     node.translatableTrackCount = translatable;
-    return { total, ko, translatable };
+    return { tracks: trTotal, attachments: attTotal, ko, translatable };
   };
 
   topChildren.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -259,6 +338,7 @@ function buildMediaFolderTree(item: RonaMediaVaultItem): {
   return {
     hasSubfolders: topChildren.length > 0,
     rootTracks,
+    rootAttachments,
     children: topChildren,
     allFolderKeys,
   };
@@ -328,6 +408,76 @@ export const App: React.FC = () => {
   const [sceneHits, setSceneHits] = useState<RonaMediaSceneHit[]>([]);
   const [sceneHint, setSceneHint] = useState('');
   const sceneSearchDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  // In-App Image Viewer State (same-folder gallery + pinch zoom)
+  const [imageViewer, setImageViewer] = useState<{
+    itemId: string;
+    images: RonaMediaAttachmentEntry[];
+    index: number;
+    url: string;
+    fallbackUrl: string;
+    loading: boolean;
+    error: string;
+  } | null>(null);
+  const [imageZoom, setImageZoom] = useState(1);
+  const [imagePan, setImagePan] = useState({ x: 0, y: 0 });
+  const imageStreamCacheRef = useRef<Map<string, { url: string; webViewUrl: string }>>(new Map());
+  const imageTouchRef = useRef<{
+    mode: 'none' | 'pan' | 'pinch';
+    startDist: number;
+    startZoom: number;
+    startX: number;
+    startY: number;
+    startPanX: number;
+    startPanY: number;
+    lastTapAt: number;
+  }>({
+    mode: 'none',
+    startDist: 0,
+    startZoom: 1,
+    startX: 0,
+    startY: 0,
+    startPanX: 0,
+    startPanY: 0,
+    lastTapAt: 0,
+  });
+  const imageViewerDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  // In-App Text Reader Modal State
+  const [textReader, setTextReader] = useState<{
+    itemId: string;
+    relPath: string;
+    fileName: string;
+    charsetPref: string;
+    loading: boolean;
+    error: string;
+    result: RonaMediaTextFileResult | null;
+  } | null>(null);
+  const [textFontSize, setTextFontSize] = useState<'sm' | 'md' | 'lg'>('md');
+  const textReaderDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  // In-App PDF Page Viewer Modal State
+  const [pdfViewer, setPdfViewer] = useState<{
+    itemId: string;
+    relPath: string;
+    fileName: string;
+    pageCount: number;
+    pageIndex: number;
+    pageDataUrl: string;
+    loading: boolean;
+    error: string;
+  } | null>(null);
+  const [pdfZoom, setPdfZoom] = useState(1);
+  const pdfPageCacheRef = useRef<Map<string, string>>(new Map());
+  const pdfTouchRef = useRef<{ startX: number; startDist: number; startZoom: number }>({
+    startX: 0,
+    startDist: 0,
+    startZoom: 1,
+  });
+  const pdfViewerDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  // Nested ZIP extracting indicator
+  const [extractingZipKey, setExtractingZipKey] = useState<string | null>(null);
 
   const toast = useCallback(
     (msg: string, tone: 'info' | 'success' | 'warning' | 'error' = 'info') => {
@@ -484,11 +634,43 @@ export const App: React.FC = () => {
     }
   }, [sceneSearchTarget]);
 
+  useEffect(() => {
+    const d = imageViewerDialogRef.current;
+    if (!d) return;
+    if (imageViewer) {
+      if (!d.open) d.showModal();
+    } else if (d.open) {
+      d.close();
+    }
+  }, [imageViewer]);
+
+  useEffect(() => {
+    const d = textReaderDialogRef.current;
+    if (!d) return;
+    if (textReader) {
+      if (!d.open) d.showModal();
+    } else if (d.open) {
+      d.close();
+    }
+  }, [textReader]);
+
+  useEffect(() => {
+    const d = pdfViewerDialogRef.current;
+    if (!d) return;
+    if (pdfViewer) {
+      if (!d.open) d.showModal();
+    } else if (d.open) {
+      d.close();
+    }
+  }, [pdfViewer]);
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((it) => {
-      if (mediaFilter === 'video' && it.mediaKind !== 'video') return false;
-      if (mediaFilter === 'audio' && it.mediaKind !== 'audio') return false;
+      const attTotal = it.attachmentCount ?? it.attachments?.length ?? 0;
+      if (mediaFilter === 'video' && it.videoCount <= 0) return false;
+      if (mediaFilter === 'audio' && it.audioCount <= 0) return false;
+      if (mediaFilter === 'docs' && attTotal <= 0) return false;
       if (mediaFilter === 'kosrt' && !it.hasKoSrt && !it.hasExternalSubtitle) return false;
       if (!q) return true;
       if (it.title.toLowerCase().includes(q)) return true;
@@ -497,6 +679,15 @@ export const App: React.FC = () => {
           (t) =>
             t.fileName.toLowerCase().includes(q) ||
             t.relPath.toLowerCase().includes(q)
+        )
+      ) {
+        return true;
+      }
+      if (
+        it.attachments?.some(
+          (a) =>
+            a.fileName.toLowerCase().includes(q) ||
+            a.relPath.toLowerCase().includes(q)
         )
       ) {
         return true;
@@ -690,8 +881,7 @@ export const App: React.FC = () => {
   ): boolean => {
     if (!tr) return false;
     if (tr.hasKoSrt) return true;
-    const matched = (tr.matchedSubtitlePath || '').trim().toLowerCase();
-    return Boolean(tr.hasExternalSubtitle && matched.endsWith('.srt'));
+    return Boolean(tr.hasExternalSubtitle && hasSupportedSubtitleExt(tr.matchedSubtitlePath));
   };
 
   const itemHasExistingSrt = (item: RonaMediaVaultItem, trackIndex?: number): boolean => {
@@ -776,13 +966,303 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleOpenExternalPlayer = async (itemId: string, trackIndex = 0) => {
+  const handleOpenExternalPlayer = async (itemId: string, trackIndex = 0, relPath?: string) => {
     try {
-      await window.rona.media.openExternalPlayer({ itemId, trackIndex });
+      await window.rona.media.openExternalPlayer({ itemId, trackIndex, relPath });
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), 'error');
     }
   };
+
+  // ==================== In-App Attachment Viewers & Nested ZIP Extraction ====================
+
+  const loadImageAtViewerIndex = useCallback(
+    async (itemId: string, images: RonaMediaAttachmentEntry[], targetIndex: number) => {
+      if (!images.length) return;
+      const safeIdx = ((targetIndex % images.length) + images.length) % images.length;
+      const target = images[safeIdx];
+      const cacheKey = `${itemId}::${target.relPath}`;
+      setImageZoom(1);
+      setImagePan({ x: 0, y: 0 });
+      const cached = imageStreamCacheRef.current.get(cacheKey);
+      if (cached) {
+        setImageViewer({
+          itemId,
+          images,
+          index: safeIdx,
+          url: cached.url,
+          fallbackUrl: cached.webViewUrl,
+          loading: false,
+          error: '',
+        });
+        return;
+      }
+      setImageViewer({
+        itemId,
+        images,
+        index: safeIdx,
+        url: '',
+        fallbackUrl: '',
+        loading: true,
+        error: '',
+      });
+      try {
+        const info = await window.rona.media.getStreamUrl({
+          itemId,
+          relPath: target.relPath,
+        });
+        const wvAbs = info.webViewUrl.startsWith('/')
+          ? `http://localhost${info.webViewUrl}`
+          : info.webViewUrl;
+        imageStreamCacheRef.current.set(cacheKey, { url: info.url, webViewUrl: wvAbs });
+        setImageViewer((prev) =>
+          prev && prev.itemId === itemId && prev.index === safeIdx
+            ? { ...prev, url: info.url, fallbackUrl: wvAbs, loading: false, error: '' }
+            : prev
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '이미지를 불러오지 못했습니다.';
+        setImageViewer((prev) =>
+          prev && prev.itemId === itemId && prev.index === safeIdx
+            ? { ...prev, loading: false, error: msg }
+            : prev
+        );
+      }
+    },
+    []
+  );
+
+  const handleOpenImageAttachment = useCallback(
+    (item: RonaMediaVaultItem, att: RonaMediaAttachmentEntry) => {
+      const targetFolder = att.folderPath ?? extractDirFromRelPath(att.relPath);
+      const sameFolderImages = (item.attachments || []).filter(
+        (a) => a.kind === 'image' && (a.folderPath ?? extractDirFromRelPath(a.relPath)) === targetFolder
+      );
+      const gallery = sameFolderImages.length > 0 ? sameFolderImages : [att];
+      const idx = Math.max(
+        0,
+        gallery.findIndex((a) => a.relPath === att.relPath)
+      );
+      void loadImageAtViewerIndex(item.id, gallery, idx);
+    },
+    [loadImageAtViewerIndex]
+  );
+
+  const loadTextAttachment = useCallback(
+    async (itemId: string, relPath: string, fileName: string, charsetPref = 'auto') => {
+      if (!window.rona?.media?.readTextFile) {
+        toast('현재 앱 버전에서는 앱 내 텍스트 리더를 지원하지 않습니다.', 'warning');
+        return;
+      }
+      setTextReader({
+        itemId,
+        relPath,
+        fileName,
+        charsetPref,
+        loading: true,
+        error: '',
+        result: null,
+      });
+      try {
+        const res = await window.rona.media.readTextFile({
+          itemId,
+          relPath,
+          charset: charsetPref,
+          maxBytes: 512 * 1024,
+        });
+        setTextReader((prev) =>
+          prev && prev.itemId === itemId && prev.relPath === relPath
+            ? { ...prev, loading: false, error: '', result: res }
+            : prev
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '문서를 불러오지 못했습니다.';
+        setTextReader((prev) =>
+          prev && prev.itemId === itemId && prev.relPath === relPath
+            ? { ...prev, loading: false, error: msg }
+            : prev
+        );
+      }
+    },
+    [toast]
+  );
+
+  const renderPdfPageAt = useCallback(
+    async (itemId: string, relPath: string, pageIndex: number, pageCount: number) => {
+      if (!window.rona?.media?.renderPdfPage) return;
+      const safePage = Math.max(0, Math.min(Math.max(0, pageCount - 1), pageIndex));
+      const cacheKey = `${itemId}::${relPath}::${safePage}`;
+      setPdfZoom(1);
+      const cached = pdfPageCacheRef.current.get(cacheKey);
+      if (cached) {
+        setPdfViewer((prev) =>
+          prev && prev.itemId === itemId && prev.relPath === relPath
+            ? { ...prev, pageIndex: safePage, pageDataUrl: cached, loading: false, error: '' }
+            : prev
+        );
+        return;
+      }
+      setPdfViewer((prev) =>
+        prev && prev.itemId === itemId && prev.relPath === relPath
+          ? { ...prev, pageIndex: safePage, loading: true, error: '' }
+          : prev
+      );
+      try {
+        const rendered = await window.rona.media.renderPdfPage({
+          itemId,
+          relPath,
+          pageIndex: safePage,
+          maxWidth: 1440,
+        });
+        if (pdfPageCacheRef.current.size > 8) {
+          const oldest = pdfPageCacheRef.current.keys().next().value;
+          if (oldest) pdfPageCacheRef.current.delete(oldest);
+        }
+        pdfPageCacheRef.current.set(cacheKey, rendered.dataUrl);
+        setPdfViewer((prev) =>
+          prev && prev.itemId === itemId && prev.relPath === relPath
+            ? {
+                ...prev,
+                pageIndex: rendered.pageIndex,
+                pageCount: rendered.pageCount,
+                pageDataUrl: rendered.dataUrl,
+                loading: false,
+                error: '',
+              }
+            : prev
+        );
+        // Prefetch next page quietly
+        if (safePage + 1 < rendered.pageCount) {
+          const nextKey = `${itemId}::${relPath}::${safePage + 1}`;
+          if (!pdfPageCacheRef.current.has(nextKey)) {
+            void window.rona.media
+              .renderPdfPage({
+                itemId,
+                relPath,
+                pageIndex: safePage + 1,
+                maxWidth: 1440,
+              })
+              .then((nextRes) => {
+                if (pdfPageCacheRef.current.size > 8) {
+                  const oldest = pdfPageCacheRef.current.keys().next().value;
+                  if (oldest) pdfPageCacheRef.current.delete(oldest);
+                }
+                pdfPageCacheRef.current.set(nextKey, nextRes.dataUrl);
+              })
+              .catch(() => undefined);
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'PDF 페이지를 불러오지 못했습니다.';
+        setPdfViewer((prev) =>
+          prev && prev.itemId === itemId && prev.relPath === relPath
+            ? { ...prev, loading: false, error: msg }
+            : prev
+        );
+      }
+    },
+    []
+  );
+
+  const handleOpenPdfAttachment = useCallback(
+    async (item: RonaMediaVaultItem, att: RonaMediaAttachmentEntry) => {
+      if (!window.rona?.media?.getPdfInfo || !window.rona?.media?.renderPdfPage) {
+        void handleOpenExternalPlayer(item.id, 0, att.relPath);
+        return;
+      }
+      setPdfZoom(1);
+      setPdfViewer({
+        itemId: item.id,
+        relPath: att.relPath,
+        fileName: att.fileName,
+        pageCount: 0,
+        pageIndex: 0,
+        pageDataUrl: '',
+        loading: true,
+        error: '',
+      });
+      try {
+        const info = await window.rona.media.getPdfInfo({
+          itemId: item.id,
+          relPath: att.relPath,
+        });
+        if (!info.pageCount || info.pageCount <= 0) {
+          setPdfViewer((prev) =>
+            prev ? { ...prev, loading: false, error: '표시할 페이지가 없습니다.' } : prev
+          );
+          return;
+        }
+        setPdfViewer((prev) =>
+          prev && prev.itemId === item.id && prev.relPath === att.relPath
+            ? { ...prev, pageCount: info.pageCount }
+            : prev
+        );
+        await renderPdfPageAt(item.id, att.relPath, 0, info.pageCount);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'PDF 문서를 열지 못했습니다.';
+        setPdfViewer((prev) =>
+          prev && prev.itemId === item.id && prev.relPath === att.relPath
+            ? { ...prev, loading: false, error: msg }
+            : prev
+        );
+      }
+    },
+    [renderPdfPageAt]
+  );
+
+  const handleExtractNestedZip = useCallback(
+    async (item: RonaMediaVaultItem, att: RonaMediaAttachmentEntry) => {
+      if (!window.rona?.media?.extractNestedZip) {
+        toast('현재 앱 버전에서는 중첩 압축 해제를 지원하지 않습니다.', 'warning');
+        return;
+      }
+      const key = `${item.id}::${att.relPath}`;
+      setExtractingZipKey(key);
+      setBusyLabel(`"${att.fileName}" 압축을 해제하는 중…`);
+      try {
+        const res = await window.rona.media.extractNestedZip({
+          itemId: item.id,
+          relPath: att.relPath,
+          charset: zipCharset,
+        });
+        const vaultRes = await window.rona.media.listVault();
+        setItems(vaultRes.items || []);
+        setExpandedItemId(item.id);
+        toast(
+          `"${att.fileName}"에서 ${res.extractedCount}개 파일을 압축 해제했습니다.`,
+          'success'
+        );
+      } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), 'error');
+      } finally {
+        setExtractingZipKey(null);
+        setBusyLabel(null);
+      }
+    },
+    [toast, zipCharset]
+  );
+
+  const handleOpenAttachment = useCallback(
+    (item: RonaMediaVaultItem, att: RonaMediaAttachmentEntry) => {
+      if (att.kind === 'image') {
+        handleOpenImageAttachment(item, att);
+      } else if (att.kind === 'text') {
+        void loadTextAttachment(item.id, att.relPath, att.fileName, 'auto');
+      } else if (att.kind === 'pdf') {
+        void handleOpenPdfAttachment(item, att);
+      } else if (att.kind === 'archive') {
+        void handleExtractNestedZip(item, att);
+      } else {
+        void handleOpenExternalPlayer(item.id, 0, att.relPath);
+      }
+    },
+    [
+      handleExtractNestedZip,
+      handleOpenImageAttachment,
+      handleOpenPdfAttachment,
+      loadTextAttachment,
+    ]
+  );
 
   const handleResumeMiniBarPlayer = async () => {
     try {
@@ -1209,8 +1689,9 @@ export const App: React.FC = () => {
                     [
                       ['all', '전체'],
                       ['video', '영상'],
-                      ['audio', '보이스팩 · 오디오'],
-                      ['kosrt', '한글 자막'],
+                      ['audio', '오디오'],
+                      ['docs', '이미지·문서'],
+                      ['kosrt', '한국어 자막'],
                     ] as const
                   ).map(([key, label]) => (
                     <button
@@ -1266,7 +1747,11 @@ export const App: React.FC = () => {
               <div className="media-card-grid">
                 {filteredItems.map((item) => {
                   const isExpanded = expandedItemId === item.id;
-                  const folderTree = buildMediaFolderTree(item);
+                  const folderTree = buildMediaFolderTree(item, mediaFilter);
+                  const attachmentCount = item.attachmentCount ?? item.attachments?.length ?? 0;
+                  const imageCount = item.imageCount ?? 0;
+                  const docCount = item.documentCount ?? 0;
+                  const archiveCount = item.archiveCount ?? 0;
                   const translatableCount =
                     item.translatableTrackCount ??
                     item.tracks.filter(isTrackTranslatableSubtitle).length;
@@ -1279,6 +1764,71 @@ export const App: React.FC = () => {
                     item.resumePositionMs && item.durationSec > 0
                       ? Math.min(100, Math.round((item.resumePositionMs / (item.durationSec * 1000)) * 100))
                       : 0;
+
+                  const renderAttachmentRow = (att: RonaMediaAttachmentEntry) => {
+                    const isExtracting = extractingZipKey === `${item.id}::${att.relPath}`;
+                    const extLabel = (att.ext || 'FILE').toUpperCase();
+                    return (
+                      <div
+                        key={`att-${att.relPath}`}
+                        className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+                      >
+                        <button
+                          type="button"
+                          disabled={isExtracting}
+                          onClick={() => handleOpenAttachment(item, att)}
+                          title={att.relPath}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium disabled:opacity-50"
+                        >
+                          {att.kind === 'image' ? (
+                            <ImageIcon className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                          ) : att.kind === 'text' ? (
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                          ) : att.kind === 'pdf' ? (
+                            <BookOpen className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+                          ) : att.kind === 'archive' ? (
+                            <FileArchive className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                          ) : (
+                            <File className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                          )}
+                          <span className="min-w-0 truncate">{att.fileName}</span>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="rounded bg-zinc-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-zinc-600 dark:text-zinc-300">
+                            {extLabel}
+                          </span>
+                          <span className="font-mono text-[10px] text-zinc-400">
+                            {formatBytes(att.sizeBytes)}
+                          </span>
+                          {att.kind === 'archive' ? (
+                            <button
+                              type="button"
+                              disabled={Boolean(extractingZipKey)}
+                              onClick={() => void handleExtractNestedZip(item, att)}
+                              className="inline-flex h-6 items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 text-[10px] font-semibold text-sky-600 hover:bg-sky-500/20 disabled:opacity-45 dark:text-sky-300"
+                            >
+                              {isExtracting ? (
+                                <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                              ) : (
+                                <FileArchive className="h-2.5 w-2.5" />
+                              )}
+                              <span>{isExtracting ? '해제 중' : '압축 해제'}</span>
+                            </button>
+                          ) : att.kind === 'other' ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenExternalPlayer(item.id, 0, att.relPath)}
+                              title="외부 앱으로 열기"
+                              className="inline-flex h-6 items-center gap-1 rounded-md border border-zinc-300 bg-zinc-100 px-2 text-[10px] font-semibold text-zinc-600 hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                            >
+                              <ExternalLink className="h-2.5 w-2.5" />
+                              <span>외부 앱</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  };
 
                   const renderTrackRow = (tr: RonaMediaTrackEntry) => {
                     const isKo = isTrackKoreanSubtitle(tr);
@@ -1370,7 +1920,7 @@ export const App: React.FC = () => {
                             )}
                             <span className="min-w-0 truncate">{node.name}</span>
                             <span className="shrink-0 rounded bg-zinc-200/80 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                              {node.totalTrackCount}
+                              {node.totalEntryCount}
                             </span>
                             {node.koTrackCount > 0 && (
                               <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-600 dark:text-sky-400">
@@ -1378,37 +1928,40 @@ export const App: React.FC = () => {
                               </span>
                             )}
                           </button>
-                          <button
-                            type="button"
-                            disabled={Boolean(batchSubStatus?.active)}
-                            onClick={() =>
-                              void handleStartFolderBatchTranslate(
-                                item,
-                                node.diskPrefix,
+                          {node.totalTrackCount > 0 && (
+                            <button
+                              type="button"
+                              disabled={Boolean(batchSubStatus?.active)}
+                              onClick={() =>
+                                void handleStartFolderBatchTranslate(
+                                  item,
+                                  node.diskPrefix,
+                                  batchRetranslateMode
+                                )
+                              }
+                              title={
                                 batchRetranslateMode
-                              )
-                            }
-                            title={
-                              batchRetranslateMode
-                                ? `${node.name} 하위 폴더 자막 전체 재번역`
-                                : `${node.name} 하위 폴더 비한국어 자막 일괄 사전 번역`
-                            }
-                            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 text-[10px] font-semibold text-sky-600 hover:bg-sky-500/20 disabled:opacity-40 dark:text-sky-300"
-                          >
-                            <Languages className="h-3 w-3 shrink-0" />
-                            <span>
-                              {batchRetranslateMode
-                                ? '재번역'
-                                : node.translatableTrackCount > 0
-                                  ? `자막 번역 ${node.translatableTrackCount}`
-                                  : '자막 번역'}
-                            </span>
-                          </button>
+                                  ? `${node.name} 하위 폴더 자막 전체 재번역`
+                                  : `${node.name} 하위 폴더 비한국어 자막 일괄 사전 번역`
+                              }
+                              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 text-[10px] font-semibold text-sky-600 hover:bg-sky-500/20 disabled:opacity-40 dark:text-sky-300"
+                            >
+                              <Languages className="h-3 w-3 shrink-0" />
+                              <span>
+                                {batchRetranslateMode
+                                  ? '재번역'
+                                  : node.translatableTrackCount > 0
+                                    ? `자막 번역 ${node.translatableTrackCount}`
+                                    : '자막 번역'}
+                              </span>
+                            </button>
+                          )}
                         </div>
                         {!collapsed && (
                           <div className="space-y-1 border-t border-zinc-200/60 px-1.5 py-1.5 dark:border-zinc-800/80">
                             {node.children.map((child) => renderFolderNode(child, depth + 1))}
                             {node.directTracks.map((tr) => renderTrackRow(tr))}
+                            {node.directAttachments.map((att) => renderAttachmentRow(att))}
                           </div>
                         )}
                       </div>
@@ -1422,12 +1975,16 @@ export const App: React.FC = () => {
                     >
                       {/* 16:9 Thumbnail Area */}
                       <div
-                        onClick={() =>
-                          void handleOpenPlayer({
-                            itemId: item.id,
-                            koSubtitle: settings.koSubtitleEnabled,
-                          })
-                        }
+                        onClick={() => {
+                          if (item.trackCount > 0) {
+                            void handleOpenPlayer({
+                              itemId: item.id,
+                              koSubtitle: settings.koSubtitleEnabled,
+                            });
+                          } else {
+                            setExpandedItemId(isExpanded ? null : item.id);
+                          }
+                        }}
                         className="group relative aspect-video w-full cursor-pointer bg-zinc-950"
                       >
                         {item.thumbDataUrl ? (
@@ -1463,6 +2020,11 @@ export const App: React.FC = () => {
                           {(item.subtitleCount ?? 0) > 0 && (
                             <span className="rounded-md bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                               자막 {item.subtitleCount}
+                            </span>
+                          )}
+                          {attachmentCount > 0 && (
+                            <span className="rounded-md bg-violet-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                              파일 {attachmentCount}
                             </span>
                           )}
                           {item.width > 0 && item.height > 0 && (
@@ -1504,7 +2066,10 @@ export const App: React.FC = () => {
                           <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
                             {item.videoCount > 0 ? `영상 ${item.videoCount}개 ` : ''}
                             {item.audioCount > 0 ? `오디오 ${item.audioCount}개 ` : ''}
-                            {(item.subtitleCount ?? 0) > 0 ? `자막 ${item.subtitleCount}개 ` : ''}·{' '}
+                            {(item.subtitleCount ?? 0) > 0 ? `자막 ${item.subtitleCount}개 ` : ''}
+                            {imageCount > 0 ? `이미지 ${imageCount}개 ` : ''}
+                            {docCount > 0 ? `문서 ${docCount}개 ` : ''}
+                            {archiveCount > 0 ? `ZIP ${archiveCount}개 ` : ''}·{' '}
                             {formatBytes(item.totalSizeBytes)}
                             {item.resumePositionMs && item.resumePositionMs > 2000
                               ? ` · 이어보기 ${formatMsClock(item.resumePositionMs)}`
@@ -1513,19 +2078,30 @@ export const App: React.FC = () => {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleOpenPlayer({
-                                itemId: item.id,
-                                koSubtitle: settings.koSubtitleEnabled,
-                              })
-                            }
-                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-500"
-                          >
-                            <Play className="h-3.5 w-3.5" />
-                            재생
-                          </button>
+                          {item.trackCount > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleOpenPlayer({
+                                  itemId: item.id,
+                                  koSubtitle: settings.koSubtitleEnabled,
+                                })
+                              }
+                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+                            >
+                              <Play className="h-3.5 w-3.5" />
+                              재생
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedItemId(isExpanded ? null : item.id)}
+                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500"
+                            >
+                              <FolderOpen className="h-3.5 w-3.5" />
+                              파일 열람
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -1632,10 +2208,12 @@ export const App: React.FC = () => {
                         {(item.trackCount > 1 ||
                           item.hasKoSrt ||
                           folderTree.hasSubfolders ||
+                          attachmentCount > 0 ||
                           (item.standaloneSubtitles?.length ?? 0) > 0) && (
                           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-2 text-[11px] dark:border-zinc-800">
                             {item.trackCount > 1 ||
                             folderTree.hasSubfolders ||
+                            attachmentCount > 0 ||
                             (item.standaloneSubtitles?.length ?? 0) > 0 ? (
                               <button
                                 type="button"
@@ -1650,10 +2228,12 @@ export const App: React.FC = () => {
                                   <ChevronDown className="h-3.5 w-3.5" />
                                 )}
                                 {folderTree.hasSubfolders
-                                  ? `폴더 트리 · ${folderTree.allFolderKeys.length}개 폴더 · ${item.trackCount}개 트랙`
-                                  : item.trackCount > 1
-                                    ? `개별 트랙 보기 · ${item.trackCount}`
-                                    : `단독 자막 보기 · ${item.standaloneSubtitles?.length ?? 0}`}
+                                  ? `폴더 트리 · ${folderTree.allFolderKeys.length}개 폴더 · ${item.trackCount + attachmentCount}개 항목`
+                                  : attachmentCount > 0
+                                    ? `파일 목록 · 트랙 ${item.trackCount} · 동봉 ${attachmentCount}`
+                                    : item.trackCount > 1
+                                      ? `개별 트랙 보기 · ${item.trackCount}`
+                                      : `단독 자막 보기 · ${item.standaloneSubtitles?.length ?? 0}`}
                               </button>
                             ) : (
                               <span />
@@ -1686,14 +2266,16 @@ export const App: React.FC = () => {
 
                         {isExpanded &&
                           (item.tracks.length > 0 ||
+                            attachmentCount > 0 ||
                             (item.standaloneSubtitles?.length ?? 0) > 0) && (
-                            <div className="max-h-80 space-y-1.5 overflow-y-auto rounded-xl bg-zinc-50 p-2 dark:bg-zinc-900/90">
+                            <div className="max-h-96 space-y-1.5 overflow-y-auto rounded-xl bg-zinc-50 p-2 dark:bg-zinc-900/90">
                               {folderTree.hasSubfolders ? (
                                 <>
                                   <div className="flex items-center justify-between gap-2 px-1 pb-1 text-[10.5px] text-zinc-500 dark:text-zinc-400">
                                     <span>
                                       하위 폴더 {folderTree.allFolderKeys.length}개
                                       {koSubCount > 0 ? ` · 한국어 자막 ${koSubCount}/${item.trackCount}` : ''}
+                                      {attachmentCount > 0 ? ` · 동봉 ${attachmentCount}` : ''}
                                     </span>
                                     <div className="flex items-center gap-2">
                                       <button
@@ -1716,15 +2298,24 @@ export const App: React.FC = () => {
                                       </button>
                                     </div>
                                   </div>
-                                  {folderTree.rootTracks.length > 0 && (
+                                  {(folderTree.rootTracks.length > 0 ||
+                                    folderTree.rootAttachments.length > 0) && (
                                     <div className="space-y-1 pb-1">
                                       {folderTree.rootTracks.map((tr) => renderTrackRow(tr))}
+                                      {folderTree.rootAttachments.map((att) =>
+                                        renderAttachmentRow(att)
+                                      )}
                                     </div>
                                   )}
                                   {folderTree.children.map((node) => renderFolderNode(node, 0))}
                                 </>
                               ) : (
-                                item.tracks.map((tr) => renderTrackRow(tr))
+                                <>
+                                  {folderTree.rootTracks.map((tr) => renderTrackRow(tr))}
+                                  {folderTree.rootAttachments.map((att) =>
+                                    renderAttachmentRow(att)
+                                  )}
+                                </>
                               )}
                               {(item.standaloneSubtitles?.length ?? 0) > 0 && (
                                 <div className="border-t border-zinc-200/70 pt-1.5 dark:border-zinc-800">
@@ -1959,7 +2550,7 @@ export const App: React.FC = () => {
                     실시간 한글 자막
                   </h2>
                   <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    이미 연결된 .srt 자막이 있으면 음성 추출 없이 바로 표시하며, 비한국어 .srt는 플레이어에서 텍스트만 번역해 .ko.srt로 저장할 수 있습니다.
+                    연결된 .srt · .vtt · .ass · .lrc 자막이 있으면 음성 추출 없이 바로 표시하며, 외국어 자막은 텍스트만 번역해 .ko.srt로 저장할 수 있습니다.
                   </p>
                 </div>
                 <label className="inline-flex shrink-0 cursor-pointer items-center gap-2">
@@ -2700,6 +3291,560 @@ export const App: React.FC = () => {
             닫기
           </button>
         </div>
+      </dialog>
+
+      {/* 5. Fullscreen In-App Image Viewer Modal (<dialog>) */}
+      <dialog
+        ref={imageViewerDialogRef}
+        aria-label="이미지 뷰어"
+        onClose={() => setImageViewer(null)}
+        className="m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-black/95 p-0 text-zinc-100 backdrop:bg-black/90"
+      >
+        {imageViewer && (
+          <div className="flex h-full w-full flex-col">
+            <header className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-950/90 px-3 py-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-bold text-white">
+                  {imageViewer.images[imageViewer.index]?.fileName || '이미지'}
+                </p>
+                <p className="font-mono text-[10px] text-zinc-400">
+                  {imageViewer.index + 1} / {imageViewer.images.length} ·{' '}
+                  {formatBytes(imageViewer.images[imageViewer.index]?.sizeBytes || 0)} ·{' '}
+                  {Math.round(imageZoom * 100)}%
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = Math.max(1, Number((imageZoom - 0.5).toFixed(2)));
+                    setImageZoom(next);
+                    if (next <= 1) setImagePan({ x: 0, y: 0 });
+                  }}
+                  aria-label="축소"
+                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                >
+                  <ZoomOut className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImageZoom(1);
+                    setImagePan({ x: 0, y: 0 });
+                  }}
+                  className="rounded-lg bg-zinc-800 px-2 py-1.5 font-mono text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700"
+                >
+                  100%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImageZoom((z) => Math.min(5, Number((z + 0.5).toFixed(2))))}
+                  aria-label="확대"
+                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                >
+                  <ZoomIn className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cur = imageViewer.images[imageViewer.index];
+                    if (cur) void handleOpenExternalPlayer(imageViewer.itemId, 0, cur.relPath);
+                  }}
+                  title="외부 앱으로 열기"
+                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImageViewer(null)}
+                  aria-label="닫기"
+                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </header>
+
+            <div
+              className="relative flex flex-1 touch-none items-center justify-center overflow-hidden bg-black select-none"
+              onTouchStart={(e) => {
+                const st = imageTouchRef.current;
+                if (e.touches.length === 2) {
+                  const dx = e.touches[0].clientX - e.touches[1].clientX;
+                  const dy = e.touches[0].clientY - e.touches[1].clientY;
+                  st.mode = 'pinch';
+                  st.startDist = Math.hypot(dx, dy);
+                  st.startZoom = imageZoom;
+                } else if (e.touches.length === 1) {
+                  const now = Date.now();
+                  if (now - st.lastTapAt < 280) {
+                    st.lastTapAt = 0;
+                    if (imageZoom > 1.05) {
+                      setImageZoom(1);
+                      setImagePan({ x: 0, y: 0 });
+                    } else {
+                      setImageZoom(2.2);
+                    }
+                    return;
+                  }
+                  st.lastTapAt = now;
+                  st.mode = 'pan';
+                  st.startX = e.touches[0].clientX;
+                  st.startY = e.touches[0].clientY;
+                  st.startPanX = imagePan.x;
+                  st.startPanY = imagePan.y;
+                }
+              }}
+              onTouchMove={(e) => {
+                const st = imageTouchRef.current;
+                if (st.mode === 'pinch' && e.touches.length === 2 && st.startDist > 0) {
+                  const dx = e.touches[0].clientX - e.touches[1].clientX;
+                  const dy = e.touches[0].clientY - e.touches[1].clientY;
+                  const dist = Math.hypot(dx, dy);
+                  const next = Math.max(1, Math.min(5, st.startZoom * (dist / st.startDist)));
+                  setImageZoom(next);
+                  if (next <= 1.01) setImagePan({ x: 0, y: 0 });
+                } else if (st.mode === 'pan' && e.touches.length === 1 && imageZoom > 1.05) {
+                  const dx = e.touches[0].clientX - st.startX;
+                  const dy = e.touches[0].clientY - st.startY;
+                  setImagePan({ x: st.startPanX + dx, y: st.startPanY + dy });
+                }
+              }}
+              onTouchEnd={(e) => {
+                const st = imageTouchRef.current;
+                if (
+                  st.mode === 'pan' &&
+                  imageZoom <= 1.05 &&
+                  imageViewer.images.length > 1 &&
+                  e.changedTouches.length === 1
+                ) {
+                  const dx = e.changedTouches[0].clientX - st.startX;
+                  if (Math.abs(dx) > 55) {
+                    void loadImageAtViewerIndex(
+                      imageViewer.itemId,
+                      imageViewer.images,
+                      imageViewer.index + (dx < 0 ? 1 : -1)
+                    );
+                  }
+                }
+                if (e.touches.length === 0) {
+                  st.mode = 'none';
+                }
+              }}
+            >
+              {imageViewer.loading ? (
+                <div className="flex items-center gap-2 text-xs text-zinc-400">
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                  <span>이미지 불러오는 중…</span>
+                </div>
+              ) : imageViewer.error ? (
+                <div className="px-4 text-center text-xs text-rose-400">
+                  <p>{imageViewer.error}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cur = imageViewer.images[imageViewer.index];
+                      if (cur) void handleOpenExternalPlayer(imageViewer.itemId, 0, cur.relPath);
+                    }}
+                    className="mt-3 rounded-xl bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-white"
+                  >
+                    외부 앱으로 열기
+                  </button>
+                </div>
+              ) : (
+                <img
+                  src={imageViewer.url}
+                  alt={imageViewer.images[imageViewer.index]?.fileName || '이미지'}
+                  onError={() => {
+                    if (imageViewer.fallbackUrl && imageViewer.url !== imageViewer.fallbackUrl) {
+                      setImageViewer((prev) =>
+                        prev ? { ...prev, url: prev.fallbackUrl } : prev
+                      );
+                    } else {
+                      setImageViewer((prev) =>
+                        prev ? { ...prev, error: '이 이미지 형식을 표시할 수 없습니다.' } : prev
+                      );
+                    }
+                  }}
+                  style={{
+                    transform: `translate3d(${imagePan.x}px, ${imagePan.y}px, 0) scale(${imageZoom})`,
+                    transition: imageTouchRef.current.mode === 'none' ? 'transform 120ms ease-out' : 'none',
+                  }}
+                  className="max-h-full max-w-full object-contain"
+                  draggable={false}
+                />
+              )}
+
+              {imageViewer.images.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void loadImageAtViewerIndex(
+                        imageViewer.itemId,
+                        imageViewer.images,
+                        imageViewer.index - 1
+                      )
+                    }
+                    aria-label="이전 이미지"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-black/65 p-2.5 text-white hover:bg-black/85"
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void loadImageAtViewerIndex(
+                        imageViewer.itemId,
+                        imageViewer.images,
+                        imageViewer.index + 1
+                      )
+                    }
+                    aria-label="다음 이미지"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-black/65 p-2.5 text-white hover:bg-black/85"
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </dialog>
+
+      {/* 6. In-App Text / Script Reader Modal (<dialog>) */}
+      <dialog
+        ref={textReaderDialogRef}
+        aria-labelledby="text-reader-title"
+        onClose={() => setTextReader(null)}
+        className="m-auto h-[88dvh] max-h-[88dvh] w-[calc(100%-1.5rem)] max-w-3xl rounded-2xl border border-zinc-700 bg-zinc-950 p-0 text-zinc-100 backdrop:bg-black/75"
+      >
+        {textReader && (
+          <div className="flex h-full flex-col">
+            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <h1 id="text-reader-title" className="truncate text-sm font-bold text-white">
+                  {textReader.fileName}
+                </h1>
+                <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
+                  {textReader.result
+                    ? `${textReader.result.charset} · ${formatBytes(textReader.result.sizeBytes)}`
+                    : '불러오는 중…'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  value={textReader.charsetPref}
+                  onChange={(e) =>
+                    void loadTextAttachment(
+                      textReader.itemId,
+                      textReader.relPath,
+                      textReader.fileName,
+                      e.target.value
+                    )
+                  }
+                  aria-label="텍스트 인코딩 선택"
+                  className="h-8 rounded-lg border border-zinc-700 bg-zinc-900 px-2 text-[11px] font-semibold text-zinc-200"
+                >
+                  {TEXT_VIEWER_CHARSETS.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <div className="inline-flex rounded-lg border border-zinc-700 bg-zinc-900 p-0.5 text-[10px]">
+                  {(
+                    [
+                      ['sm', '작게'],
+                      ['md', '보통'],
+                      ['lg', '크게'],
+                    ] as const
+                  ).map(([sz, lbl]) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setTextFontSize(sz)}
+                      className={`rounded-md px-2 py-1 font-semibold ${
+                        textFontSize === sz
+                          ? 'bg-zinc-700 text-white'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+                {textReader.result && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(textReader.result?.text || '');
+                      toast('본문 텍스트를 복사했습니다.', 'success');
+                    }}
+                    title="복사"
+                    className="rounded-lg bg-zinc-800 p-1.5 text-zinc-200 hover:bg-zinc-700"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleOpenExternalPlayer(textReader.itemId, 0, textReader.relPath)
+                  }
+                  title="외부 앱으로 열기"
+                  className="rounded-lg bg-zinc-800 p-1.5 text-zinc-200 hover:bg-zinc-700"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTextReader(null)}
+                  aria-label="닫기"
+                  className="rounded-lg bg-zinc-800 p-1.5 text-zinc-200 hover:bg-zinc-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </header>
+
+            <div className="flex-1 overflow-y-auto px-4 py-3">
+              {textReader.loading ? (
+                <div className="flex h-40 items-center justify-center gap-2 text-xs text-zinc-400">
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                  <span>인코딩 분석 및 본문 불러오는 중…</span>
+                </div>
+              ) : textReader.error ? (
+                <div className="py-10 text-center text-xs text-rose-400">{textReader.error}</div>
+              ) : textReader.result ? (
+                <>
+                  {textReader.result.truncated && (
+                    <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
+                      <span>파일 용량이 커서 앞부분 512KB만 표시하고 있습니다.</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleOpenExternalPlayer(textReader.itemId, 0, textReader.relPath)
+                        }
+                        className="shrink-0 rounded-lg bg-amber-500/20 px-2 py-1 font-semibold text-amber-200"
+                      >
+                        외부 앱으로 열기
+                      </button>
+                    </div>
+                  )}
+                  <pre
+                    className={`font-sans whitespace-pre-wrap break-words leading-relaxed text-zinc-200 ${
+                      textFontSize === 'sm'
+                        ? 'text-xs'
+                        : textFontSize === 'lg'
+                          ? 'text-base'
+                          : 'text-sm'
+                    }`}
+                  >
+                    {textReader.result.text || '내용이 비어 있습니다.'}
+                  </pre>
+                </>
+              ) : null}
+            </div>
+          </div>
+        )}
+      </dialog>
+
+      {/* 7. In-App PDF Booklet / Document Viewer Modal (<dialog>) */}
+      <dialog
+        ref={pdfViewerDialogRef}
+        aria-labelledby="pdf-viewer-title"
+        onClose={() => setPdfViewer(null)}
+        className="m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-zinc-950 p-0 text-zinc-100 backdrop:bg-black/90"
+      >
+        {pdfViewer && (
+          <div className="flex h-full w-full flex-col">
+            <header className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-950/95 px-3 py-2.5">
+              <div className="min-w-0 flex-1">
+                <h1 id="pdf-viewer-title" className="truncate text-xs font-bold text-white">
+                  {pdfViewer.fileName}
+                </h1>
+                <p className="font-mono text-[10px] text-zinc-400">
+                  {pdfViewer.pageCount > 0
+                    ? `${pdfViewer.pageIndex + 1} / ${pdfViewer.pageCount} 페이지`
+                    : '불러오는 중…'}{' '}
+                  · {Math.round(pdfZoom * 100)}%
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPdfZoom((z) => Math.max(1, Number((z - 0.35).toFixed(2))))}
+                  aria-label="축소"
+                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                >
+                  <ZoomOut className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPdfZoom((z) => Math.min(3.5, Number((z + 0.35).toFixed(2))))}
+                  aria-label="확대"
+                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                >
+                  <ZoomIn className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleOpenExternalPlayer(pdfViewer.itemId, 0, pdfViewer.relPath)
+                  }
+                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-zinc-800 px-2.5 text-[11px] font-semibold text-zinc-100 hover:bg-zinc-700"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>외부 앱</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPdfViewer(null)}
+                  aria-label="닫기"
+                  className="rounded-lg bg-zinc-800 p-2 text-zinc-200 hover:bg-zinc-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </header>
+
+            <div
+              className="relative flex flex-1 items-center justify-center overflow-auto bg-zinc-900 p-3"
+              onTouchStart={(e) => {
+                if (e.touches.length === 2) {
+                  const dx = e.touches[0].clientX - e.touches[1].clientX;
+                  const dy = e.touches[0].clientY - e.touches[1].clientY;
+                  pdfTouchRef.current.startDist = Math.hypot(dx, dy);
+                  pdfTouchRef.current.startZoom = pdfZoom;
+                } else if (e.touches.length === 1) {
+                  pdfTouchRef.current.startDist = 0;
+                  pdfTouchRef.current.startX = e.touches[0].clientX;
+                }
+              }}
+              onTouchMove={(e) => {
+                if (e.touches.length === 2 && pdfTouchRef.current.startDist > 0) {
+                  const dx = e.touches[0].clientX - e.touches[1].clientX;
+                  const dy = e.touches[0].clientY - e.touches[1].clientY;
+                  const next = Math.max(
+                    1,
+                    Math.min(3.5, pdfTouchRef.current.startZoom * (Math.hypot(dx, dy) / pdfTouchRef.current.startDist))
+                  );
+                  setPdfZoom(next);
+                }
+              }}
+              onTouchEnd={(e) => {
+                if (
+                  pdfTouchRef.current.startDist === 0 &&
+                  pdfZoom <= 1.05 &&
+                  pdfViewer.pageCount > 1 &&
+                  e.changedTouches.length === 1
+                ) {
+                  const dx = e.changedTouches[0].clientX - pdfTouchRef.current.startX;
+                  if (Math.abs(dx) > 60) {
+                    const target = pdfViewer.pageIndex + (dx < 0 ? 1 : -1);
+                    if (target >= 0 && target < pdfViewer.pageCount) {
+                      void renderPdfPageAt(
+                        pdfViewer.itemId,
+                        pdfViewer.relPath,
+                        target,
+                        pdfViewer.pageCount
+                      );
+                    }
+                  }
+                }
+              }}
+            >
+              {pdfViewer.loading && !pdfViewer.pageDataUrl ? (
+                <div className="flex items-center gap-2 text-xs text-zinc-400">
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                  <span>페이지 렌더링 중…</span>
+                </div>
+              ) : pdfViewer.error ? (
+                <div className="text-center text-xs text-rose-400">
+                  <p>{pdfViewer.error}</p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleOpenExternalPlayer(pdfViewer.itemId, 0, pdfViewer.relPath)
+                    }
+                    className="mt-3 rounded-xl bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-white"
+                  >
+                    외부 앱으로 열기
+                  </button>
+                </div>
+              ) : pdfViewer.pageDataUrl ? (
+                <img
+                  src={pdfViewer.pageDataUrl}
+                  alt={`${pdfViewer.fileName} ${pdfViewer.pageIndex + 1}페이지`}
+                  style={{
+                    width: `${Math.round(pdfZoom * 100)}%`,
+                    maxWidth: pdfZoom > 1 ? 'none' : '900px',
+                  }}
+                  className="mx-auto block h-auto rounded-lg bg-white shadow-2xl"
+                />
+              ) : null}
+            </div>
+
+            {pdfViewer.pageCount > 1 && (
+              <footer className="flex items-center justify-between gap-2 border-t border-zinc-800 bg-zinc-950 px-4 py-2.5">
+                <button
+                  type="button"
+                  disabled={pdfViewer.pageIndex <= 0 || pdfViewer.loading}
+                  onClick={() =>
+                    void renderPdfPageAt(
+                      pdfViewer.itemId,
+                      pdfViewer.relPath,
+                      pdfViewer.pageIndex - 1,
+                      pdfViewer.pageCount
+                    )
+                  }
+                  className="inline-flex h-9 items-center gap-1 rounded-xl bg-zinc-800 px-3 text-xs font-semibold text-white hover:bg-zinc-700 disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  <span>이전</span>
+                </button>
+                <div className="flex items-center gap-2 text-xs">
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0, pdfViewer.pageCount - 1)}
+                    value={pdfViewer.pageIndex}
+                    onChange={(e) =>
+                      void renderPdfPageAt(
+                        pdfViewer.itemId,
+                        pdfViewer.relPath,
+                        Number(e.target.value),
+                        pdfViewer.pageCount
+                      )
+                    }
+                    className="w-36 accent-rose-500 sm:w-56"
+                  />
+                  <span className="font-mono text-[11px] text-zinc-300 tabular-nums">
+                    {pdfViewer.pageIndex + 1} / {pdfViewer.pageCount}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={pdfViewer.pageIndex >= pdfViewer.pageCount - 1 || pdfViewer.loading}
+                  onClick={() =>
+                    void renderPdfPageAt(
+                      pdfViewer.itemId,
+                      pdfViewer.relPath,
+                      pdfViewer.pageIndex + 1,
+                      pdfViewer.pageCount
+                    )
+                  }
+                  className="inline-flex h-9 items-center gap-1 rounded-xl bg-zinc-800 px-3 text-xs font-semibold text-white hover:bg-zinc-700 disabled:opacity-40"
+                >
+                  <span>다음</span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </footer>
+            )}
+          </div>
+        )}
       </dialog>
     </div>
   );

@@ -1502,43 +1502,52 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-zinc-50 text-zinc-900 dark:bg-[#0B0D12] dark:text-zinc-100">
+    <div className="flex min-h-dvh flex-col bg-[var(--kora-bg)] text-[var(--kora-text)]">
       {/* Top Module Navigation Header */}
-      <header className="sticky top-0 z-20 border-b border-zinc-200/80 bg-white/90 px-4 py-3 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#10131B]/90">
-        <div className="mx-auto flex max-w-6xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <header className="sticky top-0 z-20 border-b border-[var(--kora-border)] bg-[var(--kora-header)] px-4 py-2.5 backdrop-blur-md">
+        <div className="mx-auto flex min-h-10 max-w-6xl flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-500">
-              <Film className="h-5 w-5" />
+            <div
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]"
+              style={{
+                backgroundColor: 'color-mix(in srgb, #E11D48 13%, transparent)',
+                border: '1px solid color-mix(in srgb, #E11D48 24%, transparent)',
+                color: '#E11D48',
+              }}
+            >
+              <Film className="h-4 w-4" strokeWidth={1.75} />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <h1 className="truncate text-sm font-bold tracking-tight">RONA 미디어 플레이어</h1>
-                <span className="shrink-0 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-500">
+                <h1 className="truncate text-sm font-semibold tracking-tight text-[var(--kora-text)]">
+                  RONA 미디어 플레이어
+                </h1>
+                <span className="shrink-0 rounded-lg bg-[var(--kora-accent-soft)] px-2 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-[var(--kora-accent-text)]">
                   v{moduleManifest.version}
                 </span>
                 {settings.koSubtitleEnabled && (
-                  <span className="shrink-0 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-400">
+                  <span className="shrink-0 rounded-lg bg-emerald-500/14 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-300">
                     한글 자막 ON
                   </span>
                 )}
               </div>
-              <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+              <p className="truncate text-[11px] text-[var(--kora-text-muted)]">
                 오프라인 보관함 · 실시간 한글 자막
               </p>
             </div>
           </div>
 
-          <nav className="grid w-full grid-cols-3 gap-1 rounded-xl bg-zinc-100 p-1 sm:inline-grid sm:w-auto sm:grid-cols-3 dark:bg-zinc-900">
+          <nav className="kora-segmented-track grid w-full grid-cols-3 gap-1 rounded-xl p-1 sm:inline-grid sm:w-auto sm:grid-cols-3">
             <button
               type="button"
               onClick={() => setActiveTab('library')}
-              className={`inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
+              className={`inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 text-xs transition-colors ${
                 activeTab === 'library'
-                  ? 'bg-white text-rose-600 shadow-xs dark:bg-zinc-800 dark:text-rose-400'
-                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                  ? 'kora-segmented-thumb text-[var(--kora-text)] font-semibold'
+                  : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] font-medium'
               }`}
             >
-              <Film className="h-3.5 w-3.5 shrink-0" />
+              <Film className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               <span className="truncate">보관함</span>
               <span className="shrink-0 font-mono text-[10px] opacity-75 tabular-nums">
                 {items.length}
@@ -1547,13 +1556,13 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setActiveTab('playlists')}
-              className={`inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
+              className={`inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 text-xs transition-colors ${
                 activeTab === 'playlists'
-                  ? 'bg-white text-rose-600 shadow-xs dark:bg-zinc-800 dark:text-rose-400'
-                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                  ? 'kora-segmented-thumb text-[var(--kora-text)] font-semibold'
+                  : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] font-medium'
               }`}
             >
-              <ListMusic className="h-3.5 w-3.5 shrink-0" />
+              <ListMusic className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               <span className="truncate">재생목록</span>
               <span className="shrink-0 font-mono text-[10px] opacity-75 tabular-nums">
                 {playlists.length}
@@ -1568,13 +1577,13 @@ export const App: React.FC = () => {
                   .then((st) => setSubStatus(st))
                   .catch(() => undefined);
               }}
-              className={`inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
+              className={`inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 text-xs transition-colors ${
                 activeTab === 'settings'
-                  ? 'bg-white text-rose-600 shadow-xs dark:bg-zinc-800 dark:text-rose-400'
-                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                  ? 'kora-segmented-thumb text-[var(--kora-text)] font-semibold'
+                  : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] font-medium'
               }`}
             >
-              <Sliders className="h-3.5 w-3.5 shrink-0" />
+              <Sliders className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               <span className="truncate">자막 · 설정</span>
             </button>
           </nav>
@@ -1690,11 +1699,11 @@ export const App: React.FC = () => {
         {activeTab === 'library' && (
           <div className="flex flex-col gap-4">
             {/* Import & Filter Toolbar */}
-            <section className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800/90 dark:bg-[#121621]">
+            <section className="kora-surface flex flex-col gap-3 rounded-[22px] p-4">
               <div className="flex flex-col gap-3">
                 <div className="flex min-w-0 flex-col gap-1">
-                  <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                    <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-500" />
+                  <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--kora-text-secondary)]">
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-500" strokeWidth={1.75} />
                     <span className="shrink-0 font-medium">보관 경로</span>
                     <button
                       type="button"
@@ -1703,12 +1712,12 @@ export const App: React.FC = () => {
                         toast('보관 경로를 복사했습니다.', 'success');
                       }}
                       title={`${vaultPath} · 탭하여 복사`}
-                      className="min-w-0 flex-1 truncate rounded-lg bg-zinc-100 px-2 py-1 text-left font-mono text-[11px] text-zinc-700 transition hover:bg-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700/80"
+                      className="kora-glass-tile min-w-0 flex-1 truncate rounded-lg px-2.5 py-1 text-left font-mono text-[11px] text-[var(--kora-text-secondary)] transition-colors hover:border-[var(--kora-border-strong)]"
                     >
                       {vaultPath}
                     </button>
                   </div>
-                  <p className="pl-6 text-[11px] text-zinc-400 dark:text-zinc-500">
+                  <p className="pl-6 text-[11px] text-[var(--kora-text-muted)]">
                     {legacyVaultPath
                       ? '앱 전용 폴더 · 기존 보관함 연동 활성 · 경로를 탭하면 복사됩니다'
                       : '앱 전용 폴더 · 갤러리 미표시 · 경로를 탭하면 복사됩니다'}
@@ -1720,7 +1729,7 @@ export const App: React.FC = () => {
                     value={zipCharset}
                     onChange={(e) => setZipCharset(e.target.value)}
                     aria-label="ZIP 파일명 인코딩"
-                    className="h-10 w-full min-w-0 truncate rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold dark:border-zinc-700 dark:bg-zinc-800/90"
+                    className="kora-input h-10 w-full min-w-0 truncate rounded-xl px-3 text-xs font-medium"
                   >
                     {ZIP_CHARSETS.map((c) => (
                       <option key={c.value} value={c.value}>
@@ -1733,9 +1742,9 @@ export const App: React.FC = () => {
                     type="button"
                     disabled={Boolean(busyLabel)}
                     onClick={() => void handleImportZip()}
-                    className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white shadow-xs transition hover:bg-rose-500 disabled:opacity-50"
+                    className="kora-btn-primary inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold disabled:opacity-50"
                   >
-                    <FileArchive className="h-3.5 w-3.5 shrink-0" />
+                    <FileArchive className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                     <span className="truncate">ZIP 가져오기</span>
                   </button>
 
@@ -1743,9 +1752,9 @@ export const App: React.FC = () => {
                     type="button"
                     disabled={Boolean(busyLabel)}
                     onClick={() => void handlePickFiles()}
-                    className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:hover:bg-zinc-700"
+                    className="kora-btn-glass inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium disabled:opacity-50"
                   >
-                    <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                     <span className="truncate">파일 추가</span>
                   </button>
 
@@ -1753,9 +1762,9 @@ export const App: React.FC = () => {
                     type="button"
                     onClick={() => void reloadAll()}
                     aria-label="보관함 새로고침"
-                    className="inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+                    className="kora-btn-glass inline-flex h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium"
                   >
-                    <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                     <span className="truncate">새로고침</span>
                   </button>
                 </div>
@@ -2118,7 +2127,7 @@ export const App: React.FC = () => {
                           )}
                         </div>
                         {!collapsed && (
-                          <div className="space-y-1 border-t border-zinc-200/60 px-1.5 py-1.5 dark:border-zinc-800/80">
+                          <div className="space-y-1 border-t border-[var(--kora-border)] px-1.5 py-1.5">
                             {node.children.map((child) => renderFolderNode(child, depth + 1))}
                             {node.directTracks.map((tr) => renderTrackRow(tr))}
                             {node.directAttachments.map((att) => renderAttachmentRow(att))}
@@ -2134,7 +2143,7 @@ export const App: React.FC = () => {
                   return (
                     <article
                       key={item.id}
-                      className="flex flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xs transition hover:border-rose-500/40 dark:border-zinc-800 dark:bg-[#131722]"
+                      className="kora-surface flex flex-col overflow-hidden rounded-[22px] hover:border-[var(--kora-border-strong)]"
                     >
                       {/* 16:9 Thumbnail Area */}
                       <div
@@ -2148,23 +2157,23 @@ export const App: React.FC = () => {
                             setExpandedItemId(isExpanded ? null : item.id);
                           }
                         }}
-                        className="group relative aspect-video w-full cursor-pointer bg-zinc-950"
+                        className="group relative aspect-video w-full cursor-pointer bg-[#12161F]"
                       >
                         {item.thumbDataUrl ? (
                           <img
                             src={item.thumbDataUrl}
                             alt={item.title}
-                            className="block h-full w-full object-cover transition group-hover:scale-[1.02]"
+                            className="block h-full w-full object-cover transition-opacity duration-150 group-hover:opacity-95"
                           />
                         ) : (
-                          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-zinc-900 to-zinc-950">
+                          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-[#12161F]">
                             {item.mediaKind === 'audio' ? (
-                              <Headphones className="h-10 w-10 text-sky-400" />
+                              <Headphones className="h-9 w-9 text-[var(--kora-accent)]" strokeWidth={1.5} />
                             ) : (
-                              <Film className="h-10 w-10 text-rose-400" />
+                              <Film className="h-9 w-9 text-[var(--kora-text-muted)]" strokeWidth={1.5} />
                             )}
-                            <span className="text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
-                              {item.mediaKind === 'audio' ? 'Voice / Audio Pack' : 'LibVLC Video'}
+                            <span className="text-[11px] font-medium text-zinc-400">
+                              {item.mediaKind === 'audio' ? '오디오 팩' : '로컬 미디어'}
                             </span>
                           </div>
                         )}
@@ -2221,12 +2230,12 @@ export const App: React.FC = () => {
                       </div>
 
                       {/* Card Metadata & Actions */}
-                      <div className="flex flex-1 flex-col justify-between gap-3 p-3.5">
+                      <div className="flex flex-1 flex-col justify-between gap-3 p-4">
                         <div>
-                          <h3 className="line-clamp-1 text-sm font-bold" title={item.title}>
+                          <h3 className="line-clamp-1 text-sm font-semibold text-[var(--kora-text)]" title={item.title}>
                             {item.title}
                           </h3>
-                          <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          <p className="mt-0.5 text-[11px] text-[var(--kora-text-muted)] tabular-nums">
                             {item.videoCount > 0 ? `영상 ${item.videoCount}개 ` : ''}
                             {item.audioCount > 0 ? `오디오 ${item.audioCount}개 ` : ''}
                             {(item.subtitleCount ?? 0) > 0 ? `자막 ${item.subtitleCount}개 ` : ''}
@@ -2251,18 +2260,18 @@ export const App: React.FC = () => {
                                     koSubtitle: settings.koSubtitleEnabled,
                                   })
                                 }
-                                className="inline-flex h-9 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white transition hover:bg-rose-500"
+                                className="kora-btn-primary inline-flex h-9 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold"
                               >
-                                <Play className="h-3.5 w-3.5 shrink-0" />
+                                <Play className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                                 <span className="truncate">재생</span>
                               </button>
                             ) : (
                               <button
                                 type="button"
                                 onClick={() => setExpandedItemId(isExpanded ? null : item.id)}
-                                className="inline-flex h-9 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 text-xs font-semibold text-white transition hover:bg-violet-500"
+                                className="kora-btn-primary inline-flex h-9 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold"
                               >
-                                <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                                <FolderOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                                 <span className="truncate">파일 열람</span>
                               </button>
                             )}
@@ -2278,15 +2287,15 @@ export const App: React.FC = () => {
                               onClick={() =>
                                 void handleStartFolderBatchTranslate(item, '', batchRetranslateMode)
                               }
-                              className={`inline-flex h-9 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition disabled:opacity-45 ${
+                              className={`inline-flex h-9 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium tabular-nums transition-colors disabled:opacity-45 ${
                                 isItemBatchActive
-                                  ? 'border-sky-500 bg-sky-500/20 text-sky-600 dark:text-sky-300'
+                                  ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
                                   : translatableCount > 0
-                                    ? 'border-sky-500/45 bg-sky-500/12 text-sky-600 hover:bg-sky-500/20 dark:text-sky-300'
-                                    : 'border-zinc-200 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'
+                                    ? 'border-[var(--kora-border-strong)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                                    : 'kora-btn-glass text-[var(--kora-text-secondary)]'
                               }`}
                             >
-                              <Languages className="h-3.5 w-3.5 shrink-0" />
+                              <Languages className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                               <span className="truncate">
                                 {isItemBatchActive
                                   ? '번역 중'
@@ -2305,9 +2314,9 @@ export const App: React.FC = () => {
                               title="장면 찾기"
                               aria-label="장면 찾기"
                               onClick={() => handleOpenSceneSearch(item)}
-                              className="inline-flex h-8 w-full items-center justify-center rounded-xl border border-zinc-200 text-rose-500 transition hover:bg-rose-500/10 dark:border-zinc-700"
+                              className="kora-btn-glass inline-flex h-8 w-full items-center justify-center rounded-xl text-[var(--kora-accent-text)]"
                             >
-                              <Sparkles className="h-3.5 w-3.5" />
+                              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
                             </button>
 
                             <button
@@ -2321,9 +2330,9 @@ export const App: React.FC = () => {
                                   koSubtitle: settings.koSubtitleEnabled,
                                 })
                               }
-                              className="inline-flex h-8 w-full items-center justify-center rounded-xl border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                              className="kora-btn-glass inline-flex h-8 w-full items-center justify-center rounded-xl text-[var(--kora-text-secondary)]"
                             >
-                              <Headphones className="h-3.5 w-3.5" />
+                              <Headphones className="h-3.5 w-3.5" strokeWidth={1.75} />
                             </button>
 
                             <button
@@ -2341,9 +2350,9 @@ export const App: React.FC = () => {
                                   void handleAddAllTracksToNewOrActivePlaylist(item);
                                 }
                               }}
-                              className="inline-flex h-8 w-full items-center justify-center rounded-xl border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                              className="kora-btn-glass inline-flex h-8 w-full items-center justify-center rounded-xl text-[var(--kora-text-secondary)]"
                             >
-                              <Plus className="h-3.5 w-3.5" />
+                              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
                             </button>
 
                             <button
@@ -2351,9 +2360,9 @@ export const App: React.FC = () => {
                               title="스트림 주소 보기"
                               aria-label="스트림 주소 보기"
                               onClick={() => void handleShowRangeStreamInfo(item, 0)}
-                              className="inline-flex h-8 w-full items-center justify-center rounded-xl border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                              className="kora-btn-glass inline-flex h-8 w-full items-center justify-center rounded-xl text-[var(--kora-text-secondary)]"
                             >
-                              <Link2 className="h-3.5 w-3.5" />
+                              <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                             </button>
 
                             <button
@@ -2361,9 +2370,9 @@ export const App: React.FC = () => {
                               title="외부 플레이어로 열기"
                               aria-label="외부 플레이어로 열기"
                               onClick={() => void handleOpenExternalPlayer(item.id, 0)}
-                              className="inline-flex h-8 w-full items-center justify-center rounded-xl border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                              className="kora-btn-glass inline-flex h-8 w-full items-center justify-center rounded-xl text-[var(--kora-text-secondary)]"
                             >
-                              <ExternalLink className="h-3.5 w-3.5" />
+                              <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
                             </button>
 
                             <button
@@ -2371,9 +2380,9 @@ export const App: React.FC = () => {
                               title="보관함에서 삭제"
                               aria-label="보관함에서 삭제"
                               onClick={() => void handleDeleteVaultItem(item)}
-                              className="inline-flex h-8 w-full items-center justify-center rounded-xl border border-zinc-200 text-rose-500 transition hover:bg-rose-500/10 dark:border-zinc-700"
+                              className="kora-btn-glass inline-flex h-8 w-full items-center justify-center rounded-xl text-rose-500"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                             </button>
                           </div>
                         </div>
@@ -2782,7 +2791,7 @@ export const App: React.FC = () => {
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-700">
                       <div
-                        className="h-full bg-sky-500 transition-all"
+                        className="h-full bg-[var(--kora-accent)] transition-[width]"
                         style={{ width: `${Math.min(100, asrProgress.percent)}%` }}
                       />
                     </div>
@@ -3204,18 +3213,18 @@ export const App: React.FC = () => {
         ref={zipCleanupDialogRef}
         aria-labelledby="zip-del-modal-title"
         onClose={() => setPendingZipCleanup(null)}
-        className="m-auto w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-900 p-5 text-zinc-100 backdrop:bg-black/65"
+        className="m-auto w-full max-w-md rounded-[24px] border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] p-5 text-[var(--kora-text)] backdrop:bg-black/60"
       >
-        <h1 id="zip-del-modal-title" className="text-base font-bold">
+        <h1 id="zip-del-modal-title" className="text-base font-semibold">
           가져오기 완료 · 원본 .zip 삭제 권장
         </h1>
-        <p className="mt-2 text-xs leading-relaxed text-zinc-300">
+        <p className="mt-2 text-xs leading-relaxed text-[var(--kora-text-secondary)]">
           {pendingZipCleanup?.recommendMessage}
         </p>
         {pendingZipCleanup && (
-          <div className="mt-3 space-y-1 rounded-xl bg-zinc-800/90 p-3 text-xs">
-            <p className="break-all font-semibold text-white">{pendingZipCleanup.sourceZipName}</p>
-            <p className="text-zinc-400">
+          <div className="kora-glass-tile mt-3 space-y-1 rounded-xl p-3 text-xs">
+            <p className="break-all font-semibold text-[var(--kora-text)]">{pendingZipCleanup.sourceZipName}</p>
+            <p className="text-[var(--kora-text-muted)] tabular-nums">
               용량: {formatBytes(pendingZipCleanup.sourceZipSizeBytes || 0)} · 복구 인코딩:{' '}
               {pendingZipCleanup.recoveredCharset}
             </p>
@@ -3226,7 +3235,7 @@ export const App: React.FC = () => {
             type="button"
             autoFocus
             onClick={() => setPendingZipCleanup(null)}
-            className="inline-flex h-9 items-center justify-center rounded-xl border border-zinc-700 px-3.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+            className="kora-btn-glass inline-flex h-9 items-center justify-center rounded-xl px-3.5 text-xs font-medium"
           >
             나중에 직접 삭제
           </button>
@@ -3245,12 +3254,12 @@ export const App: React.FC = () => {
         ref={playlistPickerDialogRef}
         aria-labelledby="pl-pick-modal-title"
         onClose={() => setPlaylistPickerTarget(null)}
-        className="m-auto w-full max-w-sm rounded-2xl border border-zinc-700 bg-zinc-900 p-5 text-zinc-100 backdrop:bg-black/65"
+        className="m-auto w-full max-w-sm rounded-[24px] border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] p-5 text-[var(--kora-text)] backdrop:bg-black/60"
       >
-        <h1 id="pl-pick-modal-title" className="text-sm font-bold">
+        <h1 id="pl-pick-modal-title" className="text-sm font-semibold">
           담을 재생목록 선택
         </h1>
-        <p className="mt-1 truncate text-xs text-zinc-400">
+        <p className="mt-1 truncate text-xs text-[var(--kora-text-muted)]">
           {playlistPickerTarget?.track.fileName}
         </p>
         <div className="mt-3 max-h-60 space-y-1.5 overflow-y-auto">
@@ -3267,10 +3276,10 @@ export const App: React.FC = () => {
                   );
                 }
               }}
-              className="flex w-full items-center justify-between rounded-xl bg-zinc-800 px-3 py-2.5 text-left text-xs font-semibold hover:bg-zinc-700"
+              className="kora-btn-glass flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-medium"
             >
               <span>{pl.name}</span>
-              <span className="text-zinc-400">{pl.items.length}곡</span>
+              <span className="text-[var(--kora-text-muted)] font-mono tabular-nums">{pl.items.length}곡</span>
             </button>
           ))}
         </div>
@@ -3279,7 +3288,7 @@ export const App: React.FC = () => {
             type="button"
             autoFocus
             onClick={() => setPlaylistPickerTarget(null)}
-            className="inline-flex h-9 items-center justify-center rounded-xl border border-zinc-700 px-3.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+            className="kora-btn-glass inline-flex h-9 items-center justify-center rounded-xl px-3.5 text-xs font-medium"
           >
             닫기
           </button>
@@ -3291,19 +3300,19 @@ export const App: React.FC = () => {
         ref={streamInfoDialogRef}
         aria-labelledby="stream-modal-title"
         onClose={() => setStreamInfoModal(null)}
-        className="m-auto w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-900 p-5 text-zinc-100 backdrop:bg-black/65"
+        className="m-auto w-full max-w-md rounded-[24px] border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] p-5 text-[var(--kora-text)] backdrop:bg-black/60"
       >
-        <h1 id="stream-modal-title" className="text-sm font-bold">
+        <h1 id="stream-modal-title" className="text-sm font-semibold">
           HTTP 206 Range 스트림 엔드포인트
         </h1>
-        <p className="mt-1 truncate text-xs text-zinc-400">{streamInfoModal?.title}</p>
+        <p className="mt-1 truncate text-xs text-[var(--kora-text-muted)]">{streamInfoModal?.title}</p>
         {streamInfoModal && (
           <div className="mt-3 space-y-2 text-xs">
-            <div className="rounded-xl bg-zinc-800 p-2.5">
-              <p className="text-[10px] font-bold text-zinc-400">Loopback Range URL (206 Partial Content)</p>
-              <p className="mt-1 break-all font-mono text-[11px] text-sky-300">{streamInfoModal.url}</p>
+            <div className="kora-glass-tile rounded-xl p-2.5">
+              <p className="text-[11px] font-medium text-[var(--kora-text-muted)]">Loopback Range URL</p>
+              <p className="mt-1 break-all font-mono text-[11px] text-[var(--kora-accent-text)]">{streamInfoModal.url}</p>
             </div>
-            <p className="text-[11px] text-zinc-400">
+            <p className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
               MIME: {streamInfoModal.mimeType} · 크기: {formatBytes(streamInfoModal.sizeBytes)} · 대용량 즉시 시킹 지원
             </p>
           </div>
@@ -3316,7 +3325,7 @@ export const App: React.FC = () => {
                 void navigator.clipboard?.writeText(streamInfoModal.url);
                 toast('HTTP Range 스트림 URL을 복사했습니다.', 'success');
               }}
-              className="inline-flex h-9 items-center justify-center rounded-xl bg-sky-600 px-3.5 text-xs font-semibold text-white hover:bg-sky-500"
+              className="kora-btn-primary inline-flex h-9 items-center justify-center rounded-xl px-3.5 text-xs font-semibold"
             >
               URL 복사
             </button>
@@ -3325,7 +3334,7 @@ export const App: React.FC = () => {
             type="button"
             autoFocus
             onClick={() => setStreamInfoModal(null)}
-            className="inline-flex h-9 items-center justify-center rounded-xl border border-zinc-700 px-3.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+            className="kora-btn-glass inline-flex h-9 items-center justify-center rounded-xl px-3.5 text-xs font-medium"
           >
             닫기
           </button>
@@ -3337,7 +3346,7 @@ export const App: React.FC = () => {
         ref={sceneSearchDialogRef}
         aria-labelledby="scene-modal-title"
         onClose={() => setSceneSearchTarget(null)}
-        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-zinc-700 bg-zinc-900 p-5 text-zinc-100 backdrop:bg-black/65"
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-[24px] border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] p-5 text-[var(--kora-text)] backdrop:bg-black/60"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">

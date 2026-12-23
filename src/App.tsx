@@ -1632,7 +1632,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => switchTab('library')}
-              className={`inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 text-xs transition-colors ${
+              className={`inline-flex h-8 w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-1.5 sm:px-2.5 text-xs transition-colors ${
                 activeTab === 'library'
                   ? 'kora-segmented-thumb text-[var(--kora-text)] font-semibold'
                   : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] font-medium'
@@ -1647,7 +1647,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => switchTab('playlists')}
-              className={`inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 text-xs transition-colors ${
+              className={`inline-flex h-8 w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-1.5 sm:px-2.5 text-xs transition-colors ${
                 activeTab === 'playlists'
                   ? 'kora-segmented-thumb text-[var(--kora-text)] font-semibold'
                   : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] font-medium'
@@ -1668,7 +1668,7 @@ export const App: React.FC = () => {
                   .then((st) => setSubStatus(st))
                   .catch(() => undefined);
               }}
-              className={`inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 text-xs transition-colors ${
+              className={`inline-flex h-8 w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-1.5 sm:px-2.5 text-xs transition-colors ${
                 activeTab === 'settings'
                   ? 'kora-segmented-thumb text-[var(--kora-text)] font-semibold'
                   : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] font-medium'
@@ -2686,14 +2686,14 @@ export const App: React.FC = () => {
                 </div>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-3 dark:border-zinc-800">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-zinc-100 pb-3 dark:border-zinc-800">
                     <div className="min-w-0">
                       <h3 className="truncate text-base font-bold">{activePlaylist.name}</h3>
                       <p className="text-xs text-zinc-500">
                         총 {activePlaylist.items.length}개 트랙
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="grid grid-cols-2 gap-2 w-full sm:w-auto shrink-0">
                       <button
                         type="button"
                         disabled={activePlaylist.items.length === 0}
@@ -2704,10 +2704,10 @@ export const App: React.FC = () => {
                             koSubtitle: settings.koSubtitleEnabled,
                           })
                         }
-                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-40"
+                        className="inline-flex h-9 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-40 whitespace-nowrap"
                       >
                         <Play className="h-3.5 w-3.5 shrink-0" />
-                        <span>전체 재생</span>
+                        <span className="truncate">전체 재생</span>
                       </button>
                       <button
                         type="button"
@@ -2719,10 +2719,10 @@ export const App: React.FC = () => {
                             koSubtitle: settings.koSubtitleEnabled,
                           })
                         }
-                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 text-xs font-semibold text-emerald-600 transition hover:bg-emerald-500/20 disabled:opacity-40 dark:text-emerald-300"
+                        className="inline-flex h-9 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-600 transition hover:bg-emerald-500/20 disabled:opacity-40 dark:text-emerald-300 whitespace-nowrap"
                       >
                         <Headphones className="h-3.5 w-3.5 shrink-0" />
-                        <span>백그라운드 보이스팩 재생</span>
+                        <span className="truncate">백그라운드 재생</span>
                       </button>
                     </div>
                   </div>
@@ -3792,7 +3792,7 @@ export const App: React.FC = () => {
       >
         {textReader && (
           <div className="flex h-full flex-col">
-            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
+            <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
               <div className="min-w-0 flex-1">
                 <h1 id="text-reader-title" className="truncate text-sm font-bold text-white">
                   {textReader.fileName}
@@ -3803,7 +3803,7 @@ export const App: React.FC = () => {
                     : '불러오는 중…'}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1.5 w-full sm:w-auto">
                 <select
                   value={textReader.charsetPref}
                   onChange={(e) =>
@@ -3815,7 +3815,7 @@ export const App: React.FC = () => {
                     )
                   }
                   aria-label="텍스트 인코딩 선택"
-                  className="h-8 rounded-lg border border-zinc-700 bg-zinc-900 px-2 text-[11px] font-semibold text-zinc-200"
+                  className="h-8 flex-1 sm:flex-none min-w-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2 text-[11px] font-semibold text-zinc-200"
                 >
                   {TEXT_VIEWER_CHARSETS.map((c) => (
                     <option key={c.value} value={c.value}>
@@ -3823,7 +3823,7 @@ export const App: React.FC = () => {
                     </option>
                   ))}
                 </select>
-                <div className="inline-flex h-8 items-center rounded-lg border border-zinc-700 bg-zinc-900 p-0.5 text-[10px]">
+                <div className="grid grid-cols-3 h-8 shrink-0 items-center rounded-lg border border-zinc-700 bg-zinc-900 p-0.5 text-[10px]">
                   {(
                     [
                       ['sm', '작게'],
@@ -3835,7 +3835,7 @@ export const App: React.FC = () => {
                       key={sz}
                       type="button"
                       onClick={() => setTextFontSize(sz)}
-                      className={`inline-flex h-full items-center justify-center rounded-md px-2 font-semibold ${
+                      className={`inline-flex h-full items-center justify-center rounded-md px-2 font-semibold whitespace-nowrap ${
                         textFontSize === sz
                           ? 'bg-zinc-700 text-white'
                           : 'text-zinc-400 hover:text-zinc-200'
@@ -3853,7 +3853,7 @@ export const App: React.FC = () => {
                       toast('본문 텍스트를 복사했습니다.', 'success');
                     }}
                     title="복사"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                   >
                     <Copy className="h-3.5 w-3.5" />
                   </button>
@@ -3864,7 +3864,7 @@ export const App: React.FC = () => {
                     void handleOpenExternalPlayer(textReader.itemId, 0, textReader.relPath)
                   }
                   title="외부 앱으로 열기"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                 </button>
@@ -3872,7 +3872,7 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() => setTextReader(null)}
                   aria-label="닫기"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                 >
                   <X className="h-4 w-4" />
                 </button>

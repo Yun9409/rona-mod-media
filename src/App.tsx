@@ -550,6 +550,97 @@ export const App: React.FC = () => {
   // Nested ZIP extracting indicator
   const [extractingZipKey, setExtractingZipKey] = useState<string | null>(null);
 
+  const tabHistoryRef = useRef<ModuleTab[]>(['library']);
+  const switchTab = useCallback((next: ModuleTab) => {
+    setActiveTab((prev) => {
+      if (prev !== next) {
+        const stack = tabHistoryRef.current;
+        if (next === 'library') {
+          tabHistoryRef.current = ['library'];
+        } else if (stack[stack.length - 1] !== next) {
+          tabHistoryRef.current = [...stack.slice(-6), next];
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const mediaBackStateRef = useRef({
+    hasImageViewer: false,
+    hasTextReader: false,
+    hasPdfViewer: false,
+    hasSceneSearch: false,
+    hasStreamInfo: false,
+    hasPlaylistPicker: false,
+    hasZipCleanup: false,
+    hasExpandedItem: false,
+    activeTab: 'library' as ModuleTab,
+  });
+  mediaBackStateRef.current = {
+    hasImageViewer: Boolean(imageViewer),
+    hasTextReader: Boolean(textReader),
+    hasPdfViewer: Boolean(pdfViewer),
+    hasSceneSearch: Boolean(sceneSearchTarget),
+    hasStreamInfo: Boolean(streamInfoModal),
+    hasPlaylistPicker: Boolean(playlistPickerTarget),
+    hasZipCleanup: Boolean(pendingZipCleanup),
+    hasExpandedItem: Boolean(expandedItemId),
+    activeTab,
+  };
+
+  useEffect(() => {
+    const reg = window.rona?.navigation?.registerBackHandler;
+    if (!reg) return;
+    return reg(() => {
+      const s = mediaBackStateRef.current;
+      if (s.hasImageViewer) {
+        setImageViewer(null);
+        return true;
+      }
+      if (s.hasTextReader) {
+        setTextReader(null);
+        return true;
+      }
+      if (s.hasPdfViewer) {
+        setPdfViewer(null);
+        return true;
+      }
+      if (s.hasSceneSearch) {
+        setSceneSearchTarget(null);
+        return true;
+      }
+      if (s.hasStreamInfo) {
+        setStreamInfoModal(null);
+        return true;
+      }
+      if (s.hasPlaylistPicker) {
+        setPlaylistPickerTarget(null);
+        return true;
+      }
+      if (s.hasZipCleanup) {
+        setPendingZipCleanup(null);
+        return true;
+      }
+      if (s.activeTab === 'library' && s.hasExpandedItem) {
+        setExpandedItemId(null);
+        return true;
+      }
+      if (s.activeTab !== 'library') {
+        const stack = tabHistoryRef.current;
+        if (stack.length > 1) {
+          const nextStack = stack.slice(0, -1);
+          tabHistoryRef.current = nextStack;
+          setActiveTab(nextStack[nextStack.length - 1] || 'library');
+        } else {
+          tabHistoryRef.current = ['library'];
+          setActiveTab('library');
+        }
+        return true;
+      }
+      return false;
+    });
+  }, []);
+
   const toast = useCallback(
     (msg: string, tone: 'info' | 'success' | 'warning' | 'error' = 'info') => {
       setBanner({
@@ -1540,7 +1631,7 @@ export const App: React.FC = () => {
           <nav className="kora-segmented-track grid w-full grid-cols-3 gap-1 rounded-xl p-1 sm:inline-grid sm:w-auto sm:grid-cols-3">
             <button
               type="button"
-              onClick={() => setActiveTab('library')}
+              onClick={() => switchTab('library')}
               className={`inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 text-xs transition-colors ${
                 activeTab === 'library'
                   ? 'kora-segmented-thumb text-[var(--kora-text)] font-semibold'
@@ -1555,7 +1646,7 @@ export const App: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('playlists')}
+              onClick={() => switchTab('playlists')}
               className={`inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 text-xs transition-colors ${
                 activeTab === 'playlists'
                   ? 'kora-segmented-thumb text-[var(--kora-text)] font-semibold'
@@ -1571,7 +1662,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                setActiveTab('settings');
+                switchTab('settings');
                 void window.rona.media
                   .getSubtitleStatus()
                   .then((st) => setSubStatus(st))

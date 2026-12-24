@@ -415,6 +415,8 @@ function buildMediaFolderTree(
   };
 }
 
+const MEDIA_GRID_PAGE_SIZE = 24;
+
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ModuleTab>('library');
   const [platform, setPlatform] = useState<'android' | 'web'>('android');
@@ -426,6 +428,8 @@ export const App: React.FC = () => {
   const [zipCharset, setZipCharset] = useState('auto');
   const [searchQuery, setSearchQuery] = useState('');
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
+  const [visibleMediaCount, setVisibleMediaCount] = useState(MEDIA_GRID_PAGE_SIZE);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [batchSubStatus, setBatchSubStatus] = useState<RonaMediaSubtitleBatchStatus | null>(null);
@@ -735,24 +739,67 @@ export const App: React.FC = () => {
         // Ignore transient poll errors
       }
     };
-    const timer = window.setInterval(() => {
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const start = () => {
+      if (document.visibilityState === 'hidden') return;
       void poll();
-    }, 900);
+      if (timer === null) {
+        timer = window.setInterval(() => {
+          void poll();
+        }, 900);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stop();
+      else start();
+    };
+    start();
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
     };
   }, [batchSubStatus?.active, toast]);
 
-  // Poll background playback mini-bar every 2.5s
+  // Poll background playback mini-bar every 2.5s (paused while hidden)
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    let timer: number | null = null;
+    const pollPlayback = () => {
       void window.rona?.media
         ?.getPlaybackState()
         .then((st) => setPlaybackState(st))
         .catch(() => undefined);
-    }, 2500);
-    return () => window.clearInterval(timer);
+    };
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const start = () => {
+      if (document.visibilityState === 'hidden') return;
+      pollPlayback();
+      if (timer === null) {
+        timer = window.setInterval(pollPlayback, 2500);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stop();
+      else start();
+    };
+    start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
+    };
   }, []);
 
   // Native <dialog> open/close sync
@@ -864,6 +911,34 @@ export const App: React.FC = () => {
       );
     });
   }, [items, mediaFilter, searchQuery]);
+
+  useEffect(() => {
+    setVisibleMediaCount(MEDIA_GRID_PAGE_SIZE);
+  }, [mediaFilter, searchQuery]);
+
+  const visibleItems = useMemo(
+    () => filteredItems.slice(0, visibleMediaCount),
+    [filteredItems, visibleMediaCount]
+  );
+  const hasMoreMediaItems = visibleItems.length < filteredItems.length;
+
+  useEffect(() => {
+    if (activeTab !== 'library' || !hasMoreMediaItems) return;
+    const target = loadMoreSentinelRef.current;
+    if (!target || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleMediaCount((prev) =>
+            Math.min(filteredItems.length, prev + MEDIA_GRID_PAGE_SIZE)
+          );
+        }
+      },
+      { rootMargin: '320px 0px' }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [activeTab, hasMoreMediaItems, filteredItems.length]);
 
   const activePlaylist = useMemo(
     () => playlists.find((p) => p.id === selectedPlaylistId) || playlists[0] || null,
@@ -1922,8 +1997,9 @@ export const App: React.FC = () => {
                 </p>
               </div>
             ) : (
+              <div className="space-y-4">
               <div className="media-card-grid">
-                {filteredItems.map((item) => {
+                {visibleItems.map((item) => {
                   const isExpanded = expandedItemId === item.id;
                   const folderTree = buildMediaFolderTree(item, mediaFilter);
                   const attachmentCount = item.attachmentCount ?? item.attachments?.length ?? 0;
@@ -2254,6 +2330,8 @@ export const App: React.FC = () => {
                           <img
                             src={item.thumbDataUrl}
                             alt={item.title}
+                            loading="lazy"
+                            decoding="async"
                             className="block h-full w-full object-cover transition-opacity duration-150 group-hover:opacity-95"
                           />
                         ) : (
@@ -2606,6 +2684,30 @@ export const App: React.FC = () => {
                     </article>
                   );
                 })}
+              </div>
+              {hasMoreMediaItems && (
+                <div
+                  ref={loadMoreSentinelRef}
+                  className="flex items-center justify-center pt-1 pb-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVisibleMediaCount((prev) =>
+                        Math.min(filteredItems.length, prev + MEDIA_GRID_PAGE_SIZE)
+                      )
+                    }
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-xs font-semibold text-zinc-700 transition hover:border-rose-400 hover:text-rose-600 dark:border-zinc-800 dark:bg-[#121621] dark:text-zinc-200 dark:hover:border-rose-500/60 dark:hover:text-rose-300"
+                  >
+                    <span>
+                      {Math.min(MEDIA_GRID_PAGE_SIZE, filteredItems.length - visibleItems.length)}개 더 보기
+                    </span>
+                    <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                      ({visibleItems.length} / {filteredItems.length})
+                    </span>
+                  </button>
+                </div>
+              )}
               </div>
             )}
           </div>

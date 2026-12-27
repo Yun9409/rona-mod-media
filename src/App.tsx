@@ -768,10 +768,12 @@ export const App: React.FC = () => {
     };
   }, [batchSubStatus?.active, toast]);
 
-  // Poll background playback mini-bar every 2.5s (paused while hidden)
+  // Poll background playback mini-bar only when visible AND actively playing (zero idle polling)
+  const isMediaPlaying = Boolean(playbackState?.playing);
   useEffect(() => {
     let timer: number | null = null;
     const pollPlayback = () => {
+      if (document.visibilityState === 'hidden') return;
       void window.rona?.media
         ?.getPlaybackState()
         .then((st) => setPlaybackState(st))
@@ -786,7 +788,7 @@ export const App: React.FC = () => {
     const start = () => {
       if (document.visibilityState === 'hidden') return;
       pollPlayback();
-      if (timer === null) {
+      if (isMediaPlaying && timer === null) {
         timer = window.setInterval(pollPlayback, 2500);
       }
     };
@@ -800,7 +802,7 @@ export const App: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibility);
       stop();
     };
-  }, []);
+  }, [isMediaPlaying]);
 
   // Native <dialog> open/close sync
   useEffect(() => {
